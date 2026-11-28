@@ -2,12 +2,18 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 
+
+SPEC = importlib.util.spec_from_file_location(
+    "retained_mobile", Path(__file__).with_name("retained-mobile.py"))
+retained_mobile = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(retained_mobile)
 
 PLATFORMS = {
     "mac": ("desktop-mac", "Agents-Anywhere-latest.dmg", "build (macos-15,"),
@@ -120,7 +126,16 @@ def collect(expected, runs, destination, preflight=False):
     cache = destination.parent / "reuse-downloads"
     verified = {}
     sources = {}
+    retained = retained_mobile.policy(expected["tag"])
+    if retained and any(runs[platform] for platform in ("android", "ios")):
+        raise ValueError("保留移动版本不能同时指定同版本复用来源")
+    if retained:
+        retained_mobile.collect(retained, repository, destination, cache, gh_json,
+                                verify_asset, preflight)
     for platform, (artifact, name, _) in PLATFORMS.items():
+        if retained and platform in ("android", "ios"):
+            sources[platform] = retained["run"]
+            continue
         if preflight and not runs[platform]:
             continue
         run = runs[platform] or current
@@ -152,7 +167,8 @@ def collect(expected, runs, destination, preflight=False):
                 shutil.copyfile(directory / filename, destination / filename)
     if not preflight:
         (destination / "provenance.json").write_text(
-            json.dumps({"context": expected, "platform_runs": sources}, indent=2) + "\n")
+            json.dumps({"context": expected, "platform_runs": sources,
+                        "retained_mobile": retained}, indent=2) + "\n")
 
 
 def main():
@@ -166,13 +182,15 @@ def main():
         record = context(args.tag, args.commit)
         Path("release-context").mkdir()
         Path("release-context/context.json").write_text(json.dumps(record) + "\n")
-        if any(runs.values()):
+        retained = retained_mobile.policy(args.tag)
+        if any(runs.values()) or retained:
             collect(record, runs, Path("reuse-preflight"), preflight=True)
         matrix = [item for item in DESKTOP_MATRIX
                   if not runs["windows" if item["platform"] == "win" else "mac"]]
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"matrix={json.dumps({'include': matrix or DESKTOP_MATRIX[:1]})}\n")
             output.write(f"build_desktop={'true' if matrix else 'false'}\n")
+            output.write(f"retain_mobile={'true' if retained else 'false'}\n")
     else:
         directory = Path("expected-context")
         download(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"],

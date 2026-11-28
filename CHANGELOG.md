@@ -4,9 +4,13 @@
 
 ## 未发布
 
+## 2.2.0.4（2026-11-29）
+
+[自部署发布说明](docs/releases/2.2.0.4.md)
+
 ### Desktop
 
-- 桌面安装包内置界面字体，构建不再依赖 Google Fonts 在线下载。
+- 桌面安装包内置界面字体，构建不再依赖 Google Fonts 在线下载。（[74205c3e](https://github.com/Valiant-Cat/Agents-Anywhere/commit/74205c3ed832825e19774591fde54d7c8480c1b6)）
 
 ## 2.2.0.3（2026-11-27）
 

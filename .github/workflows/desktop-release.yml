@@ -49,6 +49,7 @@ jobs:
       commit: ${{ steps.version.outputs.commit }}
       matrix: ${{ steps.reuse.outputs.matrix }}
       build_desktop: ${{ steps.reuse.outputs.build_desktop }}
+      retain_mobile: ${{ steps.reuse.outputs.retain_mobile }}
     steps:
       - name: 检出发布源码
         uses: actions/checkout@v6
@@ -136,7 +137,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CERT_P12_BASE64: ${{ secrets.WIN_CERT_P12_BASE64 }}
         run: |
-          python3 -m unittest discover -s release-tools/scripts -p 'test_release_reuse.py'
+          python3 -m unittest discover -s release-tools/scripts -p 'test_release_*.py'
           if [[ "$DESKTOP_ONLY" == "true" ]]; then
             echo 'matrix={"include":[{"os":"macos-15","platform":"mac","arch":"universal","extension":"dmg","asset":"Agents-Anywhere-latest.dmg"},{"os":"windows-latest","platform":"win","arch":"x64","extension":"exe","asset":"Agents-Anywhere-Setup-latest.exe"}]}' >> "$GITHUB_OUTPUT"
             echo 'build_desktop=true' >> "$GITHUB_OUTPUT"
@@ -154,7 +155,7 @@ jobs:
 
   android:
     needs: validate
-    if: inputs.desktop_only != true && inputs.reuse_android_run == ''
+    if: inputs.desktop_only != true && inputs.reuse_android_run == '' && needs.validate.outputs.retain_mobile != 'true'
     uses: ./.github/workflows/android-release.yml
     with:
       commit: ${{ needs.validate.outputs.commit }}
@@ -163,7 +164,7 @@ jobs:
 
   ios:
     needs: validate
-    if: inputs.desktop_only != true && inputs.reuse_ios_run == ''
+    if: inputs.desktop_only != true && inputs.reuse_ios_run == '' && needs.validate.outputs.retain_mobile != 'true'
     uses: ./.github/workflows/ios-testflight.yml
     with:
       commit: ${{ needs.validate.outputs.commit }}
@@ -322,6 +323,19 @@ jobs:
           sha256sum -c ./*.sha256
           printf 'macOS：通用包（Apple Silicon / Intel）；Windows：x64；Android：已签名 APK；iOS / iPadOS：已上传 TestFlight，处理及外部审核状态请在 App Store Connect 查看，不代表已开放公开下载。\n\n签名凭据已配置：macOS=%s，Apple 公证=%s，Windows=%s。\n未配置签名或公证的平台可能被系统拦截，不代表已经通过真实安装验证。\n\n源码提交：%s\n' \
             "$MAC_SIGNED" "$MAC_NOTARIZED" "$WIN_SIGNED" "$RELEASE_COMMIT" > notes.md
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          provenance = json.loads(Path("provenance.json").read_text())
+          retained = provenance.get("retained_mobile")
+          if retained:
+              with Path("notes.md").open("a") as notes:
+                  notes.write(
+                      f"\n版本范围：桌面、Web、Server、Connector 为 {provenance['context']['tag']}；"
+                      f"Android 与 iOS 保留 {retained['source_tag']}，未重新构建或上传。\n"
+                      f"移动端源码：{retained['source_commit']}；来源运行：{retained['run']}，"
+                      f"尝试 {retained['attempt']}。APK 附件仍为旧移动版本，不能视为新版移动端。\n")
+          PY
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
             python3 -c 'import json; assert json.load(open("release.json"))["isDraft"], "不覆盖正式 Release"'
           else

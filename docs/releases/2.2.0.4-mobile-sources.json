@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "release_tag": "v2.2.0.4",
+  "repository": "Valiant-Cat/Agents-Anywhere",
+  "source_tag": "v2.2.0.3",
+  "source_commit": "cafda56443d3033dd95c6f3f65835cac923dfc49",
+  "workflow_commit": "d74078cd99c90ebf87c9a27d8e4617860d49179e",
+  "run": "46024686163",
+  "attempt": 2,
+  "platforms": {
+    "android": {
+      "version": "2.2.0.3",
+      "job": 140604978744,
+      "artifact": 15212412446,
+      "name": "android-release",
+      "digest": "sha256:ae109fd61a2c01101de29b1fee63820991c1b8f09636b4c61a749e30432695f7"
+    },
+    "ios": {
+      "version": "2.2.0.3",
+      "package_version": "2.2.10003",
+      "build": "14.1",
+      "job": 140605051204,
+      "artifact": 15211568515,
+      "name": "ios-d74078cd99c90ebf87c9a27d8e4617860d49179e-14",
+      "digest": "sha256:1c411aa689afd5830168fb2fd67df4eb0281d3dd8c5b3a321b520c1107662039"
+    }
+  }
+}
