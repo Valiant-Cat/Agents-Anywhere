@@ -346,9 +346,7 @@ class ConnectorIngestClient:
         owned = client is None
         if client is None:
             client = self._http_client_factory(60)
-        encoded = json.dumps(
-            {"notifications": notifications}, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
-        ).encode("utf-8", UTF8_REPLACE_LONE_SURROGATES)
+        encoded = await asyncio.to_thread(_encode_notifications, notifications)
         try:
             await self._send_with_auth(
                 lambda token: self._post_ingest_batch(
@@ -508,3 +506,12 @@ def coalesce_timeline_item_upserts(
         for index, notification in enumerate(notifications)
         if index not in dropped
     ]
+
+
+def _encode_notifications(notifications: list[dict[str, Any]]) -> bytes:
+    return json.dumps(
+        {"notifications": notifications},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8", UTF8_REPLACE_LONE_SURROGATES)

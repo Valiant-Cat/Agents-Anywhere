@@ -63,6 +63,49 @@ def test_apply_patches_add_replace_remove_without_mutation() -> None:
     assert doc["n"] == 1 and doc["turnHistory"]["history"]["entitiesByKey"] == {}
 
 
+def test_apply_patches_preserves_untouched_subtrees() -> None:
+    old_item = {"type": "agentMessage", "text": "large completed item"}
+    turn = {"items": [old_item, {"type": "agentMessage", "text": ""}]}
+    doc = {
+        "turnHistory": {
+            "history": {
+                "entitiesByKey": {"turn:1": turn},
+                "islands": [{"entries": [{"key": "turn:1"}]}],
+            }
+        }
+    }
+
+    result = apply_patches(
+        doc,
+        [
+            {
+                "op": "replace",
+                "path": [
+                    "turnHistory",
+                    "history",
+                    "entitiesByKey",
+                    "turn:1",
+                    "items",
+                    1,
+                    "text",
+                ],
+                "value": "streaming",
+            }
+        ],
+    )
+
+    assert result["turnHistory"]["history"]["entitiesByKey"]["turn:1"]["items"][1][
+        "text"
+    ] == "streaming"
+    assert (
+        result["turnHistory"]["history"]["entitiesByKey"]["turn:1"]["items"][0]
+        is old_item
+    )
+    assert doc["turnHistory"]["history"]["entitiesByKey"]["turn:1"]["items"][1][
+        "text"
+    ] == ""
+
+
 def test_apply_patches_rejects_bad_paths() -> None:
     with pytest.raises(JsonPatchError):
         apply_patches({"a": []}, [{"op": "replace", "path": ["a", 3], "value": 1}])

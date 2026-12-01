@@ -24,7 +24,10 @@ def apply_patches(document: Any, patches: Sequence[Mapping[str, Any]]) -> Any:
     copied so callers can keep references to the previous revision.
     """
 
-    result = copy.deepcopy(document)
+    # ``_set`` and ``_remove`` already copy every container along the touched
+    # path. Copying the whole conversation first discards that structural
+    # sharing and turns every streaming token into an O(history) operation.
+    result = document
     for patch in patches:
         result = _apply_one(result, patch)
     return result

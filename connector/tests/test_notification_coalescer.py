@@ -20,6 +20,10 @@ def test_coalescer_sends_non_assistant_timeline_items_immediately() -> None:
     asyncio.run(_exercise_immediate_tool_item())
 
 
+def test_coalescer_keeps_latest_reasoning_revision_per_window() -> None:
+    asyncio.run(_exercise_reasoning_window_coalescing())
+
+
 async def _exercise_window_coalescing() -> None:
     sent: list[tuple[str, dict[str, Any]]] = []
 
@@ -77,6 +81,37 @@ async def _exercise_immediate_tool_item() -> None:
     )
 
     assert [method for method, _params in sent] == ["timeline.itemUpsert"]
+    await coalescer.close()
+
+
+async def _exercise_reasoning_window_coalescing() -> None:
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def sender(method: str, params: dict[str, Any]) -> None:
+        sent.append((method, params))
+
+    coalescer = TimelineItemNotificationCoalescer(sender, window_seconds=0.01)
+    for revision, text in ((1, "先检查"), (2, "先检查连接器"), (3, "先检查连接器状态")):
+        await coalescer.send(
+            "timeline.itemUpsert",
+            {
+                "sessionId": "sess_1",
+                "item": {
+                    "id": "reasoning_1",
+                    "type": "system",
+                    "role": "system",
+                    "revision": revision,
+                    "content": {"kind": "reasoning", "text": text},
+                },
+            },
+        )
+
+    assert sent == []
+    await asyncio.sleep(0.02)
+
+    assert len(sent) == 1
+    assert sent[0][1]["item"]["revision"] == 3
+    assert sent[0][1]["item"]["content"]["text"] == "先检查连接器状态"
     await coalescer.close()
 
 
