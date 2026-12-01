@@ -1240,7 +1240,7 @@
       "desktopInstallTitle": "Connect using the desktop app",
       "desktopInstallDescription": "Download Agents Anywhere Desktop from the download page, then follow the steps below to connect.",
       "desktopDownloadTitle": "Download and install",
-      "desktopInstallStepDownload": "Go to the download page and choose the installer for this device: .exe for Windows, or the universal .dmg for macOS (Apple Silicon and Intel). Open the downloaded file and follow the prompts to complete installation.",
+      "desktopInstallStepDownload": "Open the download page, select the Windows or macOS installer, then follow the prompts to install.",
       "desktopLoginTitle": "Open the app and sign in",
       "desktopInstallStepLogin": "Open the desktop app, connect to the service you are using here, and sign in with the same account.",
       "desktopOnlineTitle": "Wait for your device to connect",
