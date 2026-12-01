@@ -49,11 +49,9 @@ struct NewSessionView: View, Equatable {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Follows the composer's glass edge in both states, a few
-                    // points inside it and slightly apart, to sit balanced.
+                    // 跟随输入区玻璃边缘，并略微向内偏移以保持平衡。
                     workspaceButton
-                        .padding(.horizontal, model.draft.isExpanded
-                            ? ChatControlMetrics.expandedHorizontalInset : ChatControlMetrics.collapsedHorizontalInset)
+                        .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
                         .padding(.leading, 6)
                         .padding(.bottom, 6)
                 if model.goalCreation {HStack{Text(String(localized:"目标"));Button {model.goalCreation=false} label:{Image(systemName:"xmark")}.accessibilityLabel(String(localized:"退出目标输入"))}.font(.caption).padding(.horizontal)}

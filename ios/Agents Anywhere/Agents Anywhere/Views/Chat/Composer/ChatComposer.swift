@@ -96,7 +96,7 @@ struct ChatComposer: View {
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: draft.isExpanded ? controls.expandedCornerRadius : controls.collapsedCornerRadius))
             .glassEffectID("composer", in: glass)
         }
-        .padding(.horizontal, draft.isExpanded ? ChatControlMetrics.expandedHorizontalInset : ChatControlMetrics.collapsedHorizontalInset)
+        .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
         .padding(.top, 8)
         .padding(.bottom, 10)
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: draft.isExpanded)

@@ -43,7 +43,7 @@ struct CommandSuggestionPanel: View {
             }
             .padding(.bottom, 8)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, draft.isExpanded ? ChatControlMetrics.expandedHorizontalInset : ChatControlMetrics.collapsedHorizontalInset)
+            .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
             .transition(.opacity)
             .task(id: chat.canUseCommands) { await chat.loadCommands() }
         }
