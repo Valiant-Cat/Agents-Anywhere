@@ -40,3 +40,13 @@ test('history uses order cursor and UI text is not truncated', async () => {
   assert.match(timelineText({ content: { command: 'git status', output: 'clean' } }), /git status/)
   assert.deepEqual(mergeTimeline([{ id: 'a', orderSeq: 1 }], [{ id: 'a', orderSeq: 1, status: 'done' }, { id: 'b', orderSeq: 2 }]).map(item => item.id), ['a', 'b'])
 })
+
+
+test('background refresh uses change cursor rather than latest full history', async () => {
+  const api = mock()
+  await sessionDetail(api, 's1', { after: 123 })
+  const path = api.calls.find(call => call.path.includes('/timeline?')).path
+  assert.match(path, /mode=changes/)
+  assert.match(path, /afterSeq=123/)
+  assert.doesNotMatch(path, /mode=latest/)
+})

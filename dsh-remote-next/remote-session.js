@@ -7,17 +7,20 @@ export function usable(set, id) {
 
 export async function sessionDetail(api, id, options = {}) {
   const path = `/sessions/${encodeURIComponent(id)}`
-  const query = new URLSearchParams({ mode: options.before ? 'history' : 'latest', limit: '100' })
+  const mode = options.before ? 'history' : options.after !== undefined ? 'changes' : 'latest'
+  const query = new URLSearchParams({ mode, limit: '100' })
   if (options.before) query.set('beforeOrderSeq', String(options.before))
-  const [meta, timeline] = await Promise.all([api.request(`${path}/meta`), api.request(`${path}/timeline?${query}`)])
-  let capabilitySet = null
-  let capabilityError = null
-  try { capabilitySet = (await api.request(`${path}/runtime/capabilities`)).capabilitySet }
-  catch (error) { capabilityError = error.message }
-  let notices = []
-  let noticesError = null
-  try { notices = (await api.request(`${path}/runtime/notices`)).notices || [] }
-  catch (error) { noticesError = error.message }
+  if (mode === 'changes') query.set('afterSeq', String(options.after))
+  const [meta, timeline, capabilityResult, noticesResult] = await Promise.all([
+    api.request(`${path}/meta`),
+    api.request(`${path}/timeline?${query}`),
+    api.request(`${path}/runtime/capabilities`).then(value => ({ value }), error => ({ error: error.message })),
+    api.request(`${path}/runtime/notices`).then(value => ({ value }), error => ({ error: error.message })),
+  ])
+  const capabilitySet = capabilityResult.value?.capabilitySet || null
+  const capabilityError = capabilityResult.error || null
+  const notices = noticesResult.value?.notices || []
+  const noticesError = noticesResult.error || null
   return { session: meta.session, timeline, capabilitySet, capabilityError, notices, noticesError }
 }
 

@@ -1,3 +1,4 @@
+import { sessionIndicator } from './session-presentation.js'
 import { sessionDetail, sessionAction, timelineText, respondNotice } from './remote-session.js'
 import { RemoteBindings, localSessionId, bindingContext } from './bindings.js'
 /**
@@ -446,6 +447,7 @@ async function listSessions(ctx, origin, options) {
       runtime: session.runtime ?? null,
       runtimeName: session.runtimeName ?? session.runtimeTypeDisplayName ?? null,
       status: session.status ?? null,
+      indicator: sessionIndicator(session),
       statusReason: session.statusReason ?? null,
       cwd: session.cwd ?? null,
       updatedAt: session.lastActivityAt ?? session.updatedAt ?? session.lastItemAt ?? null,
@@ -979,8 +981,9 @@ function createPanelRoute(ctx, settings, token) {
         const id = url.searchParams.get('sessionId')
         if (!id) throw new Error('缺少 sessionId。')
         const before = Number(url.searchParams.get('before') || 0)
-        const detail = await sessionDetail(await requireApi(ctx, origin), id, { before: before > 0 ? before : undefined })
-        sendJson(response, 200, { ...detail, timeline: { ...detail.timeline, items: (detail.timeline.items || []).map(item => ({ ...item, displayText: timelineText(item) })) } })
+        const after = url.searchParams.has('after') ? Number(url.searchParams.get('after')) : undefined
+        const detail = await sessionDetail(await requireApi(ctx, origin), id, { before: before > 0 ? before : undefined, after: Number.isSafeInteger(after) && after >= 0 ? after : undefined })
+        sendJson(response, 200, { ...detail, session: { ...detail.session, indicator: sessionIndicator(detail.session) }, timeline: { ...detail.timeline, items: (detail.timeline.items || []).map(item => ({ ...item, displayText: timelineText(item) })) } })
         return
       }
       if (request.method === 'POST' && path === '/notice-response') {

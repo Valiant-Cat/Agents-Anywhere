@@ -132,6 +132,93 @@ window.__ModuleLoader__.load({
 .aa-signin-title { font-size: 14px; font-weight: 600; margin: 0; }
 .aa-signin-text { font-size: 12px; color: var(--dsw-alias-label-secondary, #737373); margin: 0; line-height: 1.6; }
 .aa-link { color: var(--dsw-alias-brand-primary, #2563eb); word-break: break-all; font-size: 12px; }
+
+.aa-task-status { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; vertical-align:middle; }
+.aa-task-running { width:14px; height:14px; border:2px solid var(--dsw-alias-border-l2); border-top-color:var(--dsw-alias-label-primary); animation:aa-spin .8s linear infinite; }
+.aa-task-completed { background:var(--dsw-alias-state-success-primary); }
+.aa-task-failed { background:var(--dsw-alias-state-error-primary); }
+.aa-session-heading { display:flex; align-items:center; gap:9px; min-width:0; }
+.aa-session-title { flex:1; font-size:13px; line-height:22px; }
+.aa-runtime-mark { display:inline-flex; flex:none; color:var(--dsw-alias-label-secondary); }
+.aa-recent-list .aa-session { border:0; border-radius:8px; padding:9px 10px; }
+.aa-session-sub { padding-left:0; margin-top:1px; font-size:11px; }
+.aa-session[data-selected="true"] { background:var(--dsw-alias-bg-layer-2); }
+.aa-pane-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; padding:20px 28px 16px; }
+.aa-pane-title { flex:1 1 100%; font-size:15px; }
+.aa-pane-sub { display:flex; align-items:center; gap:8px; margin:0; }
+.aa-controls { margin:0 0 0 auto; }
+.aa-body { padding:24px 28px; }
+.aa-conversation { max-width:820px; margin:0 auto; }
+.aa-message { margin:0 0 28px; font-size:14px; line-height:1.8; }
+.aa-message-user { display:flex; justify-content:flex-end; }
+.aa-message-user .aa-message-content { max-width:85%; background:var(--dsw-alias-bg-layer-2); padding:10px 16px; border-radius:18px; }
+.aa-message-content { white-space:pre-wrap; overflow-wrap:anywhere; }
+.aa-message-author { display:flex; align-items:center; gap:8px; margin-bottom:10px; font-size:12px; font-weight:600; color:var(--dsw-alias-label-secondary); }
+.aa-record { border:0; margin:0 0 12px; padding:4px 0; }
+.aa-record summary { display:list-item; font-size:12px; line-height:24px; }
+.aa-record summary .aa-task-status { margin-left:8px; }
+.aa-record pre { background:var(--dsw-alias-bg-layer-1); padding:12px; border-radius:10px; max-height:420px; overflow:auto; font:12px/1.65 ui-monospace,monospace; }
+.aa-composer { border:0; padding:12px 28px 24px; max-width:880px; width:100%; margin:0 auto; }
+.aa-composer > textarea { border-radius:18px; padding:14px 16px; min-height:100px; resize:vertical; background:var(--dsw-alias-bg-layer-1); }
+.aa-composer > button { display:block; margin:8px 0 0 auto; padding:7px 16px; }
+
+/* Compact DSH-style conversation surface. SVG loaders retain circular geometry. */
+.aa-task-loader { display:block; width:16px; height:16px; min-width:16px; flex:0 0 16px; border:0; border-radius:0; color:var(--dsw-alias-label-secondary); animation:aa-spin .9s linear infinite; transform-origin:center; }
+.aa-session-heading { gap:8px; }
+.aa-recent-list .aa-session { padding:7px 10px; margin:1px 0; min-height:48px; }
+.aa-session-title { font-size:13px; line-height:20px; font-weight:400; }
+.aa-session-sub { line-height:16px; font-size:11px; color:var(--dsw-alias-label-secondary); }
+.aa-pane-head { padding:16px 24px 12px; gap:6px 12px; }
+.aa-pane-title { font-size:14px; line-height:22px; }
+.aa-pane-sub { font-size:11px; }
+.aa-controls .aa-btn { padding:4px 9px; font-size:11px; border-radius:7px; }
+.aa-body { padding:20px 24px; }
+.aa-conversation { max-width:760px; }
+.aa-message { margin:16px 0 22px; font-size:14px; line-height:1.75; }
+.aa-message-author { font-size:11px; margin-bottom:6px; gap:6px; }
+.aa-message-author svg { width:14px; height:14px; }
+.aa-record { padding:0; margin:3px 0; }
+.aa-record summary { font-size:12px; line-height:26px; list-style:none; display:flex; align-items:center; gap:6px; }
+.aa-record summary::-webkit-details-marker { display:none; }
+.aa-record summary::before { content:'›'; font-size:16px; line-height:16px; transition:transform .15s; }
+.aa-record[open] summary::before { transform:rotate(90deg); }
+.aa-record summary .aa-task-status { margin-left:0; }
+.aa-composer { max-width:808px; padding:12px 24px 20px; position:relative; }
+.aa-composer > textarea { display:block; min-height:88px; max-height:240px; padding:12px 48px 32px 14px; border-radius:16px; font-size:13px; line-height:1.6; resize:none; box-shadow:0 2px 10px var(--dsw-alias-bg-layer-1); }
+.aa-composer > button { position:absolute; right:36px; bottom:30px; width:30px; height:30px; border-radius:50%; padding:0; margin:0; font-size:0; color:var(--dsw-alias-bg-base); background:var(--dsw-alias-label-primary); border:0; }
+.aa-composer > button::after { content:'↑'; font-size:20px; line-height:30px; }
+.aa-composer > button:disabled { opacity:.25; }
+
+.aa-pane-head { padding:14px 24px; gap:4px 12px; }
+.aa-pane-title { font-size:14px; font-weight:600; }
+.aa-pane-sub { color:var(--dsw-alias-label-secondary); }
+.aa-controls .aa-btn { border-color:transparent; background:transparent; }
+.aa-controls .aa-btn:hover { background:var(--dsw-alias-bg-layer-2); }
+.aa-body { padding:24px 32px 16px; scrollbar-gutter:stable; }
+.aa-conversation { max-width:740px; padding-bottom:12px; }
+.aa-message { margin:16px 0 24px; }
+.aa-message-content { white-space:normal; }
+.aa-prose { font-size:14px; line-height:1.8; }
+.aa-prose p { margin:0 0 12px; white-space:pre-wrap; }
+.aa-prose p:last-child { margin-bottom:0; }
+.aa-prose h2,.aa-prose h3,.aa-prose h4,.aa-prose h5 { margin:18px 0 10px; font-size:15px; line-height:1.5; }
+.aa-prose p code { padding:2px 5px; border-radius:5px; background:var(--dsw-alias-bg-layer-2); font:12px/1.6 ui-monospace,monospace; }
+.aa-codeblock { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; overflow:hidden; margin:12px 0; background:var(--dsw-alias-bg-layer-1); }
+.aa-code-label { padding:6px 12px; font:11px/20px ui-monospace,monospace; color:var(--dsw-alias-label-secondary); border-bottom:1px solid var(--dsw-alias-border-l1); }
+.aa-codeblock pre { padding:12px; margin:0; overflow:auto; font:12px/1.7 ui-monospace,monospace; }
+.aa-activity { margin:10px 0 18px; color:var(--dsw-alias-label-secondary); }
+.aa-activity > summary { list-style:none; display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12px; line-height:28px; }
+.aa-activity > summary::-webkit-details-marker { display:none; }
+.aa-activity-chevron { display:inline-flex; width:12px; justify-content:center; font-size:17px; transition:transform .15s; }
+.aa-activity[open] > summary .aa-activity-chevron { transform:rotate(90deg); }
+.aa-activity-items { margin:6px 0 4px 6px; padding-left:14px; border-left:1px solid var(--dsw-alias-border-l1); }
+.aa-activity-items .aa-record { margin:0; }
+.aa-message-author { margin-bottom:8px; font-weight:500; font-size:12px; }
+.aa-composer { padding-top:8px; }
+.aa-composer > textarea { min-height:76px; border-color:var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-base); box-shadow:0 3px 14px var(--dsw-alias-bg-layer-1); }
+@media (prefers-reduced-motion: reduce) { .aa-task-loader { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .aa-task-running { animation:none; } }
+
 @media (max-width: 720px) {
   .aa-root { flex-direction: column; }
   .aa-list { width: auto; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e5e5); max-height: 55%; }
@@ -166,6 +253,73 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M5.5 16.5h2.5M16.5 10.5h2' }))
     }
 
+    function StatusMark({ value }) {
+      if (!value) return null
+      const label = value === 'running' ? '执行中' : value === 'failed' ? '执行失败' : '执行完成'
+      if (value === 'running') return h('svg', { className: 'aa-task-loader', width: 16, height: 16, viewBox: '0 0 24 24', role: 'img', 'aria-label': label },
+        h('title', null, label),
+        h('circle', { cx: 12, cy: 12, r: 8.5, fill: 'none', stroke: 'currentColor', strokeWidth: 2, opacity: 0.16 }),
+        h('path', { d: 'M12 3.5a8.5 8.5 0 0 1 8.5 8.5', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' }))
+      return h('span', { className: `aa-task-status aa-task-${value}`, role: 'img', 'aria-label': label, title: label })
+    }
+
+    function RuntimeMark() {
+      return h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, 'aria-hidden': true },
+        h('path', { d: 'M12 3 20 7.5v9L12 21 4 16.5v-9Z' }), h('path', { d: 'm8 10-2 2 2 2m8-4 2 2-2 2m-5 2 2-8' }))
+    }
+
+    // React text nodes only: remote content never becomes HTML.
+    function RichText({ text }) {
+      const inline = value => value.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, index) =>
+        part.startsWith('`') && part.endsWith('`') ? h('code', { key: index }, part.slice(1, -1))
+          : part.startsWith('**') && part.endsWith('**') ? h('strong', { key: index }, part.slice(2, -2)) : part)
+      return h('div', { className: 'aa-prose' }, String(text || '').split(/(```[\s\S]*?```)/g).map((block, index) => {
+        if (block.startsWith('```')) {
+          const lines = block.slice(3, -3).split('\n')
+          const language = lines.shift()
+          return h('div', { className: 'aa-codeblock', key: index }, h('div', { className: 'aa-code-label' }, language || '代码'), h('pre', null, h('code', null, lines.join('\n'))))
+        }
+        return h(React.Fragment, { key: index }, block.split(/\n\s*\n/).filter(value => value.trim()).map((paragraph, i) => {
+          const heading = paragraph.match(/^(#{1,4})\s+(.+)$/)
+          if (heading) return h('h' + (heading[1].length + 1), { key: i }, inline(heading[2]))
+          return h('p', { key: i }, inline(paragraph))
+        }))
+      }))
+    }
+
+    const Conversation = React.memo(function Conversation({ rows, agentName }) {
+      const blocks = []
+      for (const item of rows) {
+        if (item.type === 'message') blocks.push({ key: item.id, message: item })
+        else {
+          const previous = blocks[blocks.length - 1]
+          if (previous?.activity) previous.activity.push(item)
+          else blocks.push({ key: item.id, activity: [item] })
+        }
+      }
+      return h('div', { className: 'aa-conversation' }, blocks.map((block, index) => {
+        if (block.message) {
+          const item = block.message
+          const user = item.role === 'user'
+          const lastMessage = blocks.slice(0, index).reverse().find(row => row.message)?.message
+          const showAuthor = !user && (!lastMessage || lastMessage.role === 'user')
+          return h('article', { className: `aa-message aa-message-${user ? 'user' : 'assistant'}`, key: block.key },
+            showAuthor ? h('div', { className: 'aa-message-author' }, h(RuntimeMark), agentName) : null,
+            h('div', { className: 'aa-message-content' }, h(RichText, { text: item.displayText || '（无文本内容）' })))
+        }
+        const tools = block.activity.filter(item => item.type === 'tool').length
+        const reasoning = block.activity.filter(item => item.content?.kind === 'reasoning').length
+        const failed = block.activity.filter(item => ['failed', 'error'].includes(item.status)).length
+        const running = block.activity.some(item => ['running', 'inProgress'].includes(item.status))
+        const summary = [tools ? `${tools} 次工具调用` : '', reasoning ? `${reasoning} 段思考` : '', failed ? `${failed} 项异常` : ''].filter(Boolean).join(' · ') || `${block.activity.length} 条运行记录`
+        return h('details', { className: 'aa-activity', key: block.key },
+          h('summary', null, h('span', { className: 'aa-activity-chevron', 'aria-hidden': true }, '›'), h('span', null, summary), h(StatusMark, { value: running ? 'running' : failed ? 'failed' : null })),
+          h('div', { className: 'aa-activity-items' }, block.activity.map(item => h('details', { className: 'aa-record', key: item.id },
+            h('summary', null, item.content?.name || (item.type === 'tool' ? '工具调用' : item.content?.kind === 'reasoning' ? '思考过程' : '运行记录')),
+            h('pre', { className: 'aa-text' }, item.displayText || '（无文本内容）')))))
+      }))
+    })
+
     function DevicesPanel(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const [status, setStatus] = useState(cachedStatus)
@@ -188,6 +342,7 @@ window.__ModuleLoader__.load({
       const historyScroll = useRef(null)
       const selectionVersion = useRef(0)
       const selectedId = useRef(null)
+      const timelineCursor = useRef(null)
       const detailRequest = useRef(0)
       const appliedRequest = useRef(0)
       const draftId = useRef(null)
@@ -251,20 +406,25 @@ window.__ModuleLoader__.load({
       const fetchDetail = useCallback(async (id, before) => {
         const generation = selectionVersion.current
         const requestNumber = ++detailRequest.current
-        const value = await request(`/session-detail?sessionId=${encodeURIComponent(id)}${before ? `&before=${before}` : ''}`)
+        const after = !before && timelineCursor.current !== null ? timelineCursor.current : null
+        const value = await request(`/session-detail?sessionId=${encodeURIComponent(id)}${before ? `&before=${before}` : after !== null ? `&after=${after}` : ''}`)
         if (selectedId.current !== id || generation !== selectionVersion.current || (!before && requestNumber < appliedRequest.current)) return
-        if (!before) appliedRequest.current = requestNumber
+        if (!before) {
+          appliedRequest.current = requestNumber
+          if (!value.timeline.hasMore || after === null) timelineCursor.current = value.timeline.nextSeq
+        }
         if (!before) setSelected(previous => previous ? { ...previous, session: value.session } : previous)
-        setRecentSessions(previous => previous ? previous.map(row => row.id === id ? { ...row, status: value.session.status } : row) : previous)
+        setRecentSessions(previous => previous ? previous.map(row => row.id === id ? { ...row, status: value.session.status, indicator: value.session.indicator } : row) : previous)
         setTimeline(previous => {
           const rows = new Map((previous ? previous.timeline.items : []).map(row => [row.id, row]))
           for (const item of value.timeline.items || []) rows.set(item.id, item)
-          return { ...value, timeline: { ...value.timeline, hasMore: before || !previous ? value.timeline.hasMore : previous.timeline.hasMore, items: [...rows.values()].sort((a, b) => a.orderSeq - b.orderSeq) } }
+          return { ...value, timeline: { ...value.timeline, hasMore: before || !previous ? value.timeline.hasMore : previous.timeline.hasMore, items: !(value.timeline.items || []).length && previous ? previous.timeline.items : [...rows.values()].sort((a, b) => a.orderSeq - b.orderSeq) } }
         })
         setTimelineError('')
       }, [])
 
       const openSession = useCallback(async (device, session) => {
+        timelineCursor.current = null
         selectionVersion.current += 1
         selectedId.current = session.id
         stickToLatest.current = true
@@ -310,7 +470,7 @@ window.__ModuleLoader__.load({
         let live = true
         let timer
         const refresh = async () => {
-          try { await fetchDetail(remoteId) }
+          try { if (!document.hidden) await fetchDetail(remoteId) }
           catch (error) { if (live) setTimelineError(error.message) }
           if (live) timer = setTimeout(refresh, 5000)
         }
@@ -366,12 +526,11 @@ window.__ModuleLoader__.load({
         onClick: () => { if (!acting) void openSession(device, session) },
         disabled: acting,
       },
-      h('div', { className: 'aa-session-title' }, session.title || session.id),
+      h('div', { className: 'aa-session-heading' }, h('div', { className: 'aa-session-title' }, session.title || session.id), h(StatusMark, { value: session.indicator })),
       h('div', { className: 'aa-session-sub' },
         h('span', null, session.runtimeName || session.runtime || ''),
         h('span', null, '·'),
-        h('span', { className: 'aa-session-device' }, session.device || device.name || device.id),
-        h('span', { className: 'aa-session-state' }, session.status || '')))
+        h('span', { className: 'aa-session-device' }, session.device || device.name || device.id)))
 
       const deviceRow = (device) => h('div', { key: device.id, className: 'aa-device', style: { cursor: 'default' } },
         h('span', { className: 'aa-dot', 'data-online': String(device.status === 'online') }),
@@ -408,7 +567,7 @@ window.__ModuleLoader__.load({
         selected ? h(React.Fragment, null,
           h('div', { className: 'aa-pane-head' },
             h('h3', { className: 'aa-pane-title' }, selected.session.title || selected.session.id),
-            h('div', { className: 'aa-pane-sub' }, selected.device.name, ' · ', selected.session.runtime, ' · ', selected.session.status,
+            h('div', { className: 'aa-pane-sub' }, selected.device.name, ' · ', selected.session.runtime, h(StatusMark, { value: selected.session.indicator }),
               h('span', null, selected.session.takeover ? '已接管' : '只读')),
             h('div', { className: 'aa-controls' },
               h('button', { className: 'aa-btn', disabled: acting, onClick: () => { stickToLatest.current = true; void fetchDetail(remoteId).catch(error => setTimelineError(error.message)) } }, '刷新最新'),
@@ -419,9 +578,7 @@ window.__ModuleLoader__.load({
             timeline?.capabilityError ? h('p', { className: 'aa-error' }, `暂无法读取操作能力：${timeline.capabilityError}`) : null,
             timeline?.timeline?.hasMore && rows.length ? h('button', { className: 'aa-btn', onClick: () => { stickToLatest.current = false; historyScroll.current = bodyRef.current ? { height: bodyRef.current.scrollHeight, top: bodyRef.current.scrollTop } : null; void fetchDetail(remoteId, rows[0].orderSeq).catch(error => setTimelineError(error.message)) } }, '加载更早记录') : null,
             timelineLoading ? h('p', { className: 'aa-empty' }, '正在加载') : null,
-            rows.map(item => h('details', { className: 'aa-record', key: item.id, open: item.type === 'message' },
-              h('summary', null, item.role || item.type, ' · ', item.content?.kind || item.type, ' · ', item.status),
-              h('pre', { className: 'aa-text' }, item.displayText || '（无文本内容）')))),
+            h(Conversation, { rows, agentName: selected.session.runtimeName || selected.session.runtime || 'Agent' })),
           h('div', { className: 'aa-composer' },
             (timeline?.notices || []).map(notice => h('div', { className: 'aa-record', key: notice.noticeId },
               h('strong', null, notice.title || notice.interactionType || '远程交互'),
@@ -434,7 +591,7 @@ window.__ModuleLoader__.load({
             timeline?.noticesError ? h('p', { className: 'aa-error' }, `交互读取失败：${timeline.noticesError}`) : null,
             actionError ? h('p', { className: 'aa-error', role: 'alert' }, actionError) : null,
             h('textarea', { value: draft, disabled: acting || !can('session.send_message'), placeholder: selected.session.takeover ? '向远程会话发送消息' : '接管后可继续对话', onChange: event => { setDraft(event.target.value); draftId.current = null }, rows: 3 }),
-            h('button', { className: 'aa-btn', disabled: acting || !draft.trim() || !can('session.send_message'), onClick: () => { void operate('send') } }, acting ? '处理中' : '发送')))
+            h('button', { className: 'aa-btn', 'aria-label': acting ? '处理中' : '发送消息', title: '发送消息', disabled: acting || !draft.trim() || !can('session.send_message'), onClick: () => { void operate('send') } }, acting ? '处理中' : '发送')))
           : h('div', { className: 'aa-body' }, h('p', { className: 'aa-empty' }, t('Choose a session'))))
 
       return h('div', { className: 'aa-root' },

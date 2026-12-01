@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 /** Minimal React surface: enough to render the panel once and inspect the tree. */
 const React = {
+  memo: component => component,
   Fragment: Symbol('Fragment'),
   Component: class Component {
     constructor(props) {

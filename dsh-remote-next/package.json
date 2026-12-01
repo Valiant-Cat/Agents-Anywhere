@@ -1,6 +1,6 @@
 {
   "name": "@vvicat/dsh-agents-anywhere",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Use Agents Anywhere devices, sessions, and remote runtimes from DeepSeek Harness",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,8 @@
     "icon.svg",
     "README.md",
     "bindings.js",
-    "remote-session.js"
+    "remote-session.js",
+    "session-presentation.js"
   ],
   "scripts": {
     "check": "node --check index.js && node --check client.js && node --test test/*.test.js",
