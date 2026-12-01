@@ -66,6 +66,14 @@ test("workspace refresh does not manually close the pairing dialog", () => {
   assert.doesNotMatch(callback, /closePairDeviceDialog\(\)/)
 })
 
+test("desktop pairing opens the unified download page", () => {
+  assert.match(source, /import \{ PRODUCT_LINKS \} from "@\/lib\/product-links"/)
+  assert.match(source, /href=\{downloadPageUrl \|\| undefined\}/)
+  assert.match(source, /t\("openDownloadPage"\)/)
+  assert.doesNotMatch(source, /github\.com\/Valiant-Cat\/Agents-Anywhere\/releases/)
+  assert.doesNotMatch(source, /t\("githubReleases"\)/)
+})
+
 test("closing after creating a CLI credential asks for confirmation", () => {
   assert.match(source, /const shouldConfirmExit = connectorId !== null && createdThisFlow/)
   const closeHandler = sourceBetween("const handleOpenChange", "const goBack")

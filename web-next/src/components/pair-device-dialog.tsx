@@ -42,6 +42,7 @@ import { SourceCodeBlock } from "@/components/source-code-block"
 import { dashboardApi } from "@/features/dashboard/api"
 import { preparePairingCredential, type PairingCredential } from "@/features/dashboard/pairing-credential"
 import type { ConnectorCreateResponse, ConnectorRevokeResponse } from "@/features/dashboard/types"
+import { PRODUCT_LINKS } from "@/lib/product-links"
 import { cn } from "@/lib/utils"
 
 const ADJECTIVES = [
@@ -56,8 +57,6 @@ const NOUNS = [
   "island", "juniper", "lagoon", "lantern", "maple", "meadow", "meteor", "nebula", "otter", "phoenix",
   "quartz", "raven", "ridge", "river", "rocket", "sequoia", "sparrow", "summit", "willow", "zephyr",
 ]
-
-const DESKTOP_DOWNLOAD_URL = "https://github.com/Valiant-Cat/Agents-Anywhere/releases/latest"
 
 type CliMethod = "command" | "pair-code"
 type Step =
@@ -161,6 +160,7 @@ export function PairDeviceDialog({
   const { requestAgentSetup, waitForConnector, readyConnectorIds } = useAgentSetupPairing()
   const t = useTranslations("dashboard.pairDevice")
   const tCommon = useTranslations("common")
+  const downloadPageUrl = PRODUCT_LINKS.downloadPageUrl
   const [step, setStep] = React.useState<Step>(setupCredential ? "cli-method" : "connection-method")
   const [name, setName] = React.useState(() => setupCredential?.connector.name ?? randomName())
   const [credential, setCredential] = React.useState<PairingCredential | null>(setupCredential)
@@ -385,9 +385,10 @@ export function PairDeviceDialog({
                     {tCommon("back")}
                   </Button>
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <Button type="button" variant="outline" asChild>
-                      <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
-                        {t("githubReleases")}
+                    <Button type="button" variant="outline" asChild disabled={!downloadPageUrl}>
+                      <a href={downloadPageUrl || undefined} target="_blank" rel="noopener noreferrer"
+                        aria-disabled={!downloadPageUrl}>
+                        {t("openDownloadPage")}
                         <ExternalLink data-icon="inline-end" />
                       </a>
                     </Button>
