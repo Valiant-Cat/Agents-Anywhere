@@ -234,8 +234,8 @@ function DesktopResizableShell() {
         <ResizablePanelGroup
           id="agents-anywhere-dashboard-sidebar"
           defaultLayout={defaultLayout}
-          onLayoutChanged={(layout, meta) => {
-            if (meta.isUserInteraction) {
+          onLayoutChanged={(layout) => {
+            if (!sidebarMotionActiveRef.current && !(sidebarPanelRef.current?.isCollapsed() ?? false)) {
               window.localStorage.setItem(SIDEBAR_LAYOUT_STORAGE_KEY, JSON.stringify(layout))
             }
           }}

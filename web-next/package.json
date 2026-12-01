@@ -1,7 +1,7 @@
 {
   "name": "agents-anywhere-web-next",
   "private": true,
-  "version": "2.2.10004",
+  "version": "2.2.10006",
   "packageManager": "yarn@4.6.0",
   "type": "module",
   "scripts": {
@@ -75,7 +75,7 @@
     "react-easy-crop": "^6.0.2",
     "react-is": "^19.2.7",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^4.11.2",
+    "react-resizable-panels": "4.11.2",
     "recharts": "^3.8.1",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
