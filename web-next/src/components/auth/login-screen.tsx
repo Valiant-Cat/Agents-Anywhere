@@ -1,17 +1,111 @@
 "use client"
 
-import { useState } from "react"
-import { Globe, User, Lock, Eye, EyeOff } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Globe, User, Lock, Eye, EyeOff, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel as Label } from "@/components/ui/field"
 import { isValidEmail } from "@/features/auth/account-profile"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupButton } from "@/components/ui/input-group"
+import {
+  clearOAuthAutoLogin,
+  oauthAutoLoginAttempted,
+  rememberOAuthAutoLogin,
+} from "@/features/auth/oauth-auto-login"
 import { AuthShell } from "./auth-shell"
 import { useAuth } from "./auth-context"
 import { PrivacyNotice } from "./privacy-notice"
 import { useTranslations } from "next-intl"
 
 export function LoginScreen() {
+  const { oauthEnabled, oauthProviderLabel } = useAuth()
+  if (oauthEnabled && oauthProviderLabel) return <OAuthLoginScreen />
+  return <PasswordLoginScreen />
+}
+
+function OAuthLoginScreen() {
+  const { error, loading, oauthProviderLabel, startOAuth } = useAuth()
+  const t = useTranslations("auth")
+  const [showPassword, setShowPassword] = useState(false)
+  const [autoStartFinished, setAutoStartFinished] = useState(false)
+
+  useEffect(() => {
+    if (showPassword || autoStartFinished) return
+    if (oauthAutoLoginAttempted(window.sessionStorage)) {
+      setAutoStartFinished(true)
+      return
+    }
+    rememberOAuthAutoLogin(window.sessionStorage)
+    let active = true
+    void Promise.resolve(startOAuth()).catch(() => {
+      if (active) setAutoStartFinished(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [autoStartFinished, showPassword, startOAuth])
+
+  if (showPassword) {
+    return <PasswordLoginScreen oauthFallback onUseOAuth={() => setShowPassword(false)} />
+  }
+
+  const provider = oauthProviderLabel ?? "OAuth"
+  const retry = () => {
+    clearOAuthAutoLogin(window.sessionStorage)
+    setAutoStartFinished(false)
+  }
+
+  return (
+    <AuthShell>
+      <div className="flex flex-col items-center gap-2 text-center mb-8">
+        <h1 className="text-2xl font-bold tracking-tight">
+          {t("login.oauthTitle", { provider })}
+        </h1>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          {autoStartFinished ? t("login.oauthTrouble") : t("login.oauthRedirecting", { provider })}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <Button
+          type="button"
+          className="h-11 w-full gap-2 font-medium"
+          disabled={loading}
+          onClick={() => {
+            if (autoStartFinished) retry()
+            else void startOAuth().catch(() => setAutoStartFinished(true))
+          }}
+        >
+          {loading ? <Loader2 className="size-4 animate-spin" /> : <Globe className="size-4" />}
+          {loading ? t("login.oauthConnecting", { provider }) : t("login.oauthContinue", { provider })}
+        </Button>
+
+        {error ? <p className="text-center text-sm text-destructive">{error}</p> : null}
+
+        {autoStartFinished ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-10 w-full"
+            disabled={loading}
+            onClick={() => setShowPassword(true)}
+          >
+            {t("login.usePassword")}
+          </Button>
+        ) : null}
+
+        <PrivacyNotice message={t("login.privacyNotice")} />
+      </div>
+    </AuthShell>
+  )
+}
+
+function PasswordLoginScreen({
+  oauthFallback = false,
+  onUseOAuth,
+}: {
+  oauthFallback?: boolean
+  onUseOAuth?: () => void
+}) {
   const { navigate, login, loading, error, oauthEnabled, oauthProviderLabel, registrationOpen, passwordResetEnabled, startOAuth } = useAuth()
   const t = useTranslations("auth")
   const [showPassword, setShowPassword] = useState(false)
@@ -95,7 +189,7 @@ export function LoginScreen() {
 
           {error ? <p className="text-center text-sm text-destructive">{error}</p> : null}
 
-          {oauthEnabled && oauthProviderLabel ? (
+          {!oauthFallback && oauthEnabled && oauthProviderLabel ? (
             <Button
               type="button"
               variant="outline"
@@ -108,7 +202,20 @@ export function LoginScreen() {
             </Button>
           ) : null}
 
-          {registrationOpen || passwordResetEnabled ? (
+          {oauthFallback && oauthProviderLabel && onUseOAuth ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-10 w-full gap-2"
+              disabled={loading}
+              onClick={onUseOAuth}
+            >
+              <Globe className="size-4" />
+              {t("login.backToOAuth", { provider: oauthProviderLabel })}
+            </Button>
+          ) : null}
+
+          {!oauthFallback && (registrationOpen || passwordResetEnabled) ? (
             <div className="flex flex-col items-center gap-1 text-sm text-muted-foreground">
               {registrationOpen ? (
                 <p>

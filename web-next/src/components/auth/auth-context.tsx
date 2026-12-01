@@ -11,6 +11,8 @@ import {
 import type { AuthMe, OAuthFinalizePayload, StoredSession } from "@/features/auth/types"
 import { useTranslations } from "next-intl"
 import { authFlowHash, clearAuthFlow, rememberAuthFlow, takeAuthFlow } from "@/features/auth/continuation"
+import { clearOAuthAutoLogin } from "@/features/auth/oauth-auto-login"
+import { isValidDisplayName, isValidEmail } from "@/features/auth/account-profile"
 
 export type AuthScreen =
   | "bootstrap"
@@ -127,6 +129,11 @@ function screenToHash(s: AuthScreen): string {
   return map[s] ?? "#/login"
 }
 
+function oauthEntryScreen(screen: AuthScreen, oauthFirst: boolean): AuthScreen {
+  if (!oauthFirst) return screen
+  return screen === "login" || screen === "register" || screen === "forgot-password" ? "app" : screen
+}
+
 function readOAuthPendingFromUrl(): OAuthPending | null {
   const params = new URLSearchParams(window.location.search)
   const pendingToken = params.get("oauth_pending")
@@ -174,16 +181,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null)
   const [oauthEnabled, setOauthEnabled] = React.useState(false)
   const [oauthProviderLabel, setOauthProviderLabel] = React.useState<string | null>(null)
+  const [oauthRegistrationOpen, setOauthRegistrationOpen] = React.useState(false)
   const [oauthPending, setOauthPending] = React.useState<OAuthPending | null>(null)
   const [emailVerificationRequired, setEmailVerificationRequired] = React.useState(false)
   const [passwordResetEnabled, setPasswordResetEnabled] = React.useState(false)
+  const oauthFirstRef = React.useRef(false)
+  const oauthAutoCreateTokenRef = React.useRef<string | null>(null)
   const refreshConfig = React.useCallback(async () => {
     const config = await authApi.config()
     setEmailVerificationRequired(config.emailVerificationRequired)
     setPasswordResetEnabled(config.passwordResetEnabled === true)
     setRegistrationOpen(config.registrationOpen)
+    setOauthRegistrationOpen(config.oauthRegistrationOpen)
     setOauthEnabled(config.oauthEnabled)
     setOauthProviderLabel(config.oauthProviderLabel)
+    oauthFirstRef.current = config.oauthEnabled && Boolean(config.oauthProviderLabel)
   }, [])
   const [registrationOpen, setRegistrationOpen] = React.useState(false)
 
@@ -197,17 +209,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearOAuthQueryParams()
 
     async function boot() {
+      let canAutoCreateOAuth = false
       if (initialOAuthError && !cancelled) {
         setError(initialOAuthError)
       }
       try {
         const config = await authApi.config()
+        const oauthFirst = config.oauthEnabled && Boolean(config.oauthProviderLabel)
+        oauthFirstRef.current = oauthFirst
         if (!cancelled) {
           setOauthEnabled(config.oauthEnabled)
           setOauthProviderLabel(config.oauthProviderLabel)
           setRegistrationOpen(config.registrationOpen)
+          setOauthRegistrationOpen(config.oauthRegistrationOpen)
           setEmailVerificationRequired(config.emailVerificationRequired)
           setPasswordResetEnabled(config.passwordResetEnabled === true)
+          canAutoCreateOAuth =
+            config.oauthRegistrationOpen &&
+            !config.emailVerificationRequired &&
+            isValidEmail(initialOAuthPending?.email ?? "") &&
+            isValidDisplayName(initialOAuthPending?.displayName ?? "")
         }
         if (config.needsBootstrap && !cancelled) {
           setScreenState("bootstrap")
@@ -220,14 +241,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (initialOAuthPending) {
         setOauthPending(initialOAuthPending)
         if (!cancelled) {
-          setScreenState(initialOAuthPending.status === "needs_registration" ? "oauth-new-user" : "oauth-link-existing")
-          setLoading(false)
+          const needsRegistration = initialOAuthPending.status === "needs_registration"
+          const autoCreate = needsRegistration && canAutoCreateOAuth
+          setScreenState(needsRegistration ? "oauth-new-user" : "oauth-link-existing")
+          setLoading(autoCreate)
         }
         return
       }
       if (!stored) {
         if (!cancelled) {
-          setScreenState(nextScreen === "app" ? "login" : nextScreen)
+          const entryScreen = oauthEntryScreen(nextScreen, oauthFirstRef.current)
+          setScreenState(oauthFirstRef.current ? entryScreen : nextScreen === "app" ? "login" : entryScreen)
           setLoading(false)
         }
         return
@@ -250,7 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     void boot()
-    const handler = () => setScreenState(hashToScreen(window.location.hash))
+    const handler = () => setScreenState(oauthEntryScreen(hashToScreen(window.location.hash), oauthFirstRef.current))
     window.addEventListener("hashchange", handler)
     return () => {
       cancelled = true
@@ -262,14 +286,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (s === "login" || s === "register" || s === "oauth-new-user" || s === "oauth-link-existing") {
       rememberAuthFlow(window.location.hash, window.sessionStorage)
     }
-    window.location.hash = screenToHash(s)
-    if (s === "login") setOauthPending(null)
-    setScreenState(s)
+    const nextScreen = oauthEntryScreen(s, oauthFirstRef.current)
+    window.location.hash = screenToHash(nextScreen)
+    if (nextScreen === "login") setOauthPending(null)
+    setScreenState(nextScreen)
   }, [])
 
   const finishAuth = React.useCallback(async (auth: Parameters<typeof authResponseToSession>[0]) => {
     const nextSession = authResponseToSession(auth)
     saveStoredSession(nextSession)
+    clearOAuthAutoLogin(window.sessionStorage)
     setSession(nextSession)
     const currentUser = await authApi.me(nextSession.accessToken)
     setMe(currentUser)
@@ -284,6 +310,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.hash = "#/"
     setScreenState("app")
   }, [])
+
+  React.useEffect(() => {
+    if (!oauthPending || oauthPending.status !== "needs_registration") return
+    if (!oauthRegistrationOpen || emailVerificationRequired) return
+    if (!isValidEmail(oauthPending.email) || !isValidDisplayName(oauthPending.displayName)) return
+    if (oauthAutoCreateTokenRef.current === oauthPending.pendingToken) return
+    oauthAutoCreateTokenRef.current = oauthPending.pendingToken
+    const pending = oauthPending
+    let cancelled = false
+    async function createOAuthAccount() {
+      setLoading(true)
+      setError(null)
+      try {
+        const result = await authApi.finalizeOAuth({
+          pendingToken: pending.pendingToken,
+          email: pending.email.trim().toLowerCase(),
+          displayName: pending.displayName.trim(),
+        })
+        if (!cancelled) await finishAuth(result.auth)
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : t("errors.oauth"))
+          setScreenState("oauth-new-user")
+        }
+      } finally {
+        setLoading(false)
+      }
+    }
+    void createOAuthAccount()
+    return () => {
+      cancelled = true
+    }
+  }, [emailVerificationRequired, finishAuth, oauthPending, oauthRegistrationOpen, t])
 
   React.useEffect(() => {
     if (!oauthPending || oauthPending.status !== "authenticated") return
@@ -402,6 +461,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = React.useCallback(() => {
     clearAuthFlow(window.sessionStorage)
+    clearOAuthAutoLogin(window.sessionStorage)
     clearStoredSession()
     setSession(null)
     setMe(null)

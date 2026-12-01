@@ -1437,7 +1437,14 @@
       "userPlaceholder": "name@example.com",
       "signingIn": "正在登录...",
       "submitWithEnter": "登录 ↵",
-      "resetPassword": "忘记密码？"
+      "resetPassword": "忘记密码？",
+      "oauthTitle": "使用 {provider} 登录",
+      "oauthRedirecting": "正在前往 {provider} 完成登录。",
+      "oauthTrouble": "统一身份登录未完成，请重试或使用邮箱和密码登录。",
+      "oauthConnecting": "正在连接 {provider}...",
+      "oauthContinue": "重新使用 {provider} 登录",
+      "usePassword": "使用邮箱和密码登录",
+      "backToOAuth": "返回 {provider} 登录"
     },
     "signedOut": {
       "description": "你的本地登录凭据已经清除。可以安全关闭这个页面，或重新打开登录页面继续使用。",

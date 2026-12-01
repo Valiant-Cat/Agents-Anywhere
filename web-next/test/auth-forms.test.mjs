@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import { registerSource } from './helpers/onboarding-source.mjs'
 
@@ -31,15 +32,26 @@ const { OAuthNewUserScreen } = await import('../src/components/auth/oauth-new-us
 mocks.deregister()
 source.deregister()
 const messages = JSON.parse(readFileSync(new URL('../messages/zh-CN.json', import.meta.url), 'utf8'))
+const oauthAutoLoginKey = 'agents-anywhere.oauth-auto-login'
+
+async function until(check) {
+  for (let count = 0; count < 100; count++) {
+    if (check()) return
+    await act(async () => { await delay(10) })
+  }
+  assert.fail('Expected UI state did not arrive: ' + document.body.textContent)
+}
 
 async function render(t, Screen, overrides = {}) {
   const calls = []
+  const oauthCalls = []
   globalThis.authFormFixture = {
     loading: false, error: null, registrationOpen: true, passwordResetEnabled: true,
-    oauthEnabled: true, oauthProviderLabel: 'OAuth', emailVerificationRequired: false,
+    oauthEnabled: false, oauthProviderLabel: null, emailVerificationRequired: false,
     oauthPending: { status: 'needs_registration', email: 'member@example.test', displayName: 'Member', pendingToken: 'pending' },
     login: async credentials => { calls.push(credentials) }, register: async credentials => { calls.push(credentials) },
-    finalizeOAuth: async credentials => { calls.push(credentials) }, navigate() {}, startOAuth() {}, cancelOAuth() {}, ...overrides,
+    finalizeOAuth: async credentials => { calls.push(credentials) }, navigate() {},
+    startOAuth: async () => { oauthCalls.push('oauth') }, cancelOAuth() {}, ...overrides,
   }
   const container = document.createElement('div')
   document.body.append(container)
@@ -47,7 +59,7 @@ async function render(t, Screen, overrides = {}) {
   const update = () => act(async () => root.render(h(NextIntlClientProvider, { locale: 'zh-CN', messages, timeZone: 'Asia/Shanghai' }, h(Screen))))
   await update()
   t.after(async () => { await act(async () => root.unmount()); container.remove(); delete globalThis.authFormFixture })
-  return { container, calls, update }
+  return { container, calls, oauthCalls, update }
 }
 async function fill(container, selector, value) {
   const input = container.querySelector(selector)
@@ -78,12 +90,42 @@ test('login identifies the saved credential pair and submits once via the form o
   await act(async () => form.querySelector('button[aria-label]').click())
   assert.equal(password.type, 'text')
   assert.equal(calls.length, 2)
-  await act(async () => form.querySelector('button[type="button"][data-slot="button"]:not([aria-label])').click())
-  assert.equal(calls.length, 2)
   globalThis.authFormFixture.loading = true
   await update()
   await act(async () => form.requestSubmit())
   assert.equal(calls.length, 2)
+})
+
+test('configured unified identity starts OAuth once and hides the password form', async t => {
+  window.sessionStorage.clear()
+  const { container, oauthCalls, update } = await render(t, LoginScreen, {
+    oauthEnabled: true,
+    oauthProviderLabel: '侠猫统一身份',
+  })
+
+  await until(() => oauthCalls.length === 1)
+  assert.equal(container.querySelector('#login-email'), null)
+  assert.ok(container.textContent.includes('侠猫统一身份'))
+  assert.equal(window.sessionStorage.getItem(oauthAutoLoginKey), '1')
+
+  await update()
+  assert.equal(oauthCalls.length, 1)
+})
+
+test('a returned unified identity login offers retry and an emergency password form', async t => {
+  window.sessionStorage.setItem(oauthAutoLoginKey, '1')
+  const { container, oauthCalls } = await render(t, LoginScreen, {
+    oauthEnabled: true,
+    oauthProviderLabel: '侠猫统一身份',
+  })
+
+  assert.equal(oauthCalls.length, 0)
+  assert.ok(container.textContent.includes(messages.auth.login.oauthTrouble))
+  const passwordButton = [...container.querySelectorAll('button')].find(button => button.textContent === messages.auth.login.usePassword)
+  assert.ok(passwordButton)
+  await act(async () => passwordButton.click())
+  assert.ok(container.querySelector('#login-email'))
+  assert.equal(oauthCalls.length, 0)
 })
 
 test('login rejects invalid email and empty password on direct form submission', async t => {
