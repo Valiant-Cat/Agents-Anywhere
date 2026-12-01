@@ -73,7 +73,7 @@ git push origin v2.2.0.3
 
 仓库 Variables：`IOS_TEAM_ID`、`IOS_BUNDLE_ID`、`CLOUD_SERVER_URL`。
 仓库 Secrets：`IOS_CERTIFICATE_P12`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROFILE`、`ASC_PRIVATE_KEY`、`ASC_KEY_ID`、`ASC_ISSUER_ID`。
-使用现有 TestFlight 签名上传脚本，正式标签注入 `MARKETING_VERSION`，构建号使用运行序号和重跑序号。`ios-testflight-*` 和手动入口仍可单独上传，`ios-check-*` 仍只编译。
+使用现有 TestFlight 签名上传脚本，正式标签注入 `MARKETING_VERSION`，构建号使用运行序号和重跑序号。独立的 `ios-testflight-v<产品版本>` 标签会从对应已推送提交注入产品版本和系统版本，只构建并上传 iOS；其他 `ios-testflight-*` 和手动入口仍可单独上传，`ios-check-*` 仍只编译。
 
 流水线不会自动提交外部 Beta 审核、添加测试员或开启公开邀请。审核通过后，将自己的邀请链接设置为 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL`，重新部署 Web 才会更新下载页；不能使用上游的 TestFlight 邀请。
 

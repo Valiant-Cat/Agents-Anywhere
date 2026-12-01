@@ -52,7 +52,7 @@ struct RuntimeConfigurationSheet: View {
                     }
                 }
                 .frame(maxWidth: 720).frame(maxWidth: .infinity)
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.never)
                 .onChange(of: model.errors) { _, errors in
                     if let first = model.schema.fields.first(where: { errors[$0.id] != nil }) {
                         withAnimation(.smooth) { proxy.scrollTo(first.id, anchor: .top) }

@@ -56,6 +56,7 @@ struct RootView: View {
         }
         .tint(AppTheme.primaryText(colorScheme))
         .background(AppTheme.appBackground(colorScheme))
+        .dismissKeyboardOnTapOutside()
     }
 
     private func retryServerConnection() {

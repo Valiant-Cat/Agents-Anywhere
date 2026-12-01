@@ -36,6 +36,11 @@ class ReleaseConfigTest(unittest.TestCase):
         ios = (root / ".github/workflows/ios-testflight.yml").read_text()
         self.assertIn("ref: ${{ inputs.commit || github.sha }}", ios)
         self.assertIn("github.run_attempt", ios)
+        self.assertIn(
+            "inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/ios-testflight-v')",
+            ios,
+        )
+        self.assertIn('${REF_NAME#ios-testflight-}', ios)
 
     def test_android_sdk_avoids_removed_tools_package(self):
         root = Path(__file__).resolve().parents[1]

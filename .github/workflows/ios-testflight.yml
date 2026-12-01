@@ -46,10 +46,13 @@ jobs:
         with:
           ref: ${{ inputs.commit || github.sha }}
       - name: 注入统一发布版本
-        if: inputs.release_tag != ''
+        if: inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/ios-testflight-v')
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: python3 scripts/release-config.py "$RELEASE_TAG" --github-env
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          RELEASE_TAG="${INPUT_RELEASE_TAG:-${REF_NAME#ios-testflight-}}"
+          python3 scripts/release-config.py "$RELEASE_TAG" --github-env
       - name: 记录工具链与源码
         run: |
           git rev-parse HEAD

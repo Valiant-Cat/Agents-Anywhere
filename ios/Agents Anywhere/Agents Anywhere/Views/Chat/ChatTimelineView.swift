@@ -55,7 +55,7 @@ struct ChatTimelineView: View {
                     .background { ChatPageScrollEdge() }
             }
             .scrollPosition($position)
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.never)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .top)

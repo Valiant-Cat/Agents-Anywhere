@@ -99,7 +99,7 @@ struct PairDeviceSheet: View {
             }
             pairingMessages
         }
-        .scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
+        .scrollContentBackground(.hidden).scrollDismissesKeyboard(.never)
         .frame(maxWidth: 560).frame(maxWidth: .infinity)
     }
 
@@ -127,7 +127,7 @@ struct PairDeviceSheet: View {
                 pairingStatus(credential)
                 pairingMessages
             }
-            .scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
+            .scrollContentBackground(.hidden).scrollDismissesKeyboard(.never)
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
     }
