@@ -107,6 +107,18 @@ import Testing
         #expect(chat.headerStatus == .waitingForResponse)
     }
 
+    @Test func pendingBubbleDoesNotRepeatDeliveryStatusAboveComposer() {
+        let chat = makeChat()
+        defer { chat.repository.reset() }
+        let pending = V2PendingMessage(id: "local", content: "Hello", attachmentIDs: [])
+        chat.session.stage(pending)
+        chat.timeline.synchronizePending(chat.session.pendingMessages)
+        #expect(chat.timeline.pendingMessages.count == 1)
+        #expect(chat.sendingPlaceholder == nil)
+        pending.update(.accepted)
+        #expect(chat.sendingPlaceholder == nil)
+    }
+
     @Test func actualOfflineStateTakesPriorityOverCachedRuntimeAndSync() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }

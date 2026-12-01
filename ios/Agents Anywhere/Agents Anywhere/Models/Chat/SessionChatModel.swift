@@ -88,7 +88,10 @@ final class SessionChatModel {
     }
     var sendingPlaceholder: String? {
         let submitting = session.pendingMessages.contains { $0.delivery == .sending || $0.delivery == .accepted }
-        if submitting || session.awaitingReplyID != nil { return session.isLocalCreation ? String(localized: "正在创建会话…") : String(localized: "等待 \(agentName) 回应…") }
+        // The pending bubble already owns the delivery indicator; do not repeat
+        // the same state above the composer.
+        if submitting { return nil }
+        if session.awaitingReplyID != nil { return session.isLocalCreation ? String(localized: "正在创建会话…") : String(localized: "等待 \(agentName) 回应…") }
         guard session.runtime.isFresh, let status = session.runtime.state?.status else { return nil }
         switch status {
         case .waiting, .pending: return String(localized: "等待 \(agentName) 回应…")
