@@ -18,6 +18,10 @@ on:
       - 'ios-testflight-*'
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: 注入产品版本的正式标签，例如 v2.2.0.5
+        required: false
+        type: string
       upload:
         description: 签名并上传到 App Store Connect（默认仅编译）
         type: boolean

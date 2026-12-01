@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import plistlib
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +42,12 @@ class ReleaseConfigTest(unittest.TestCase):
             ios,
         )
         self.assertIn('${REF_NAME#ios-testflight-}', ios)
+        self.assertIn("release_tag:", ios.split("workflow_dispatch:", 1)[1])
+
+    def test_ios_package_declares_export_compliance(self):
+        root = Path(__file__).resolve().parents[1]
+        plist = plistlib.loads((root / "ios/Agents Anywhere/Info.plist").read_bytes())
+        self.assertIs(plist.get("ITSAppUsesNonExemptEncryption"), False)
 
     def test_android_sdk_avoids_removed_tools_package(self):
         root = Path(__file__).resolve().parents[1]
