@@ -60,6 +60,22 @@ export function validateUpdateBundle(
   return executable;
 }
 
+export async function verifyMacUpdateSignature(
+  source: string,
+  verify: (bundle: string) => Promise<unknown> = (bundle) => exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle], { timeout: 120_000 }),
+): Promise<boolean> {
+  try {
+    await verify(source);
+    return false;
+  } catch (error) {
+    // --display 对含有签名元数据的未签名包也可能成功，必须以实际校验结果为准。
+    const failure = error as { code?: unknown; stderr?: unknown };
+    if (failure.code === 1 && typeof failure.stderr === "string"
+      && failure.stderr.trim().endsWith(": code object is not signed at all")) return true;
+    throw error;
+  }
+}
+
 export async function prepareMacUpdate(options: {
   installer: string;
   appPath: string;
@@ -88,14 +104,7 @@ export async function prepareMacUpdate(options: {
     const { stdout } = await exec("/usr/bin/plutil", ["-convert", "json", "-o", "-", path.join(source, "Contents", "Info.plist")]);
     const executable = validateUpdateBundle(JSON.parse(stdout), options.appId, options.currentVersion);
     await fs.access(path.join(source, "Contents", "MacOS", executable), fs.constants.X_OK);
-    let unsigned = false;
-    try {
-      await exec("/usr/bin/codesign", ["--display", source]);
-    } catch (error) {
-      if (!String((error as { stderr?: string }).stderr).includes("code object is not signed at all")) throw error;
-      unsigned = true;
-    }
-    if (!unsigned) await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", source], { timeout: 120_000 });
+    const unsigned = await verifyMacUpdateSignature(source);
     // 在目标同一文件系统预复制，退出后只需要原子重命名。
     job = await fs.mkdtemp(path.join(path.dirname(target), ".aa-update-"));
     await fs.chmod(job, 0o700);

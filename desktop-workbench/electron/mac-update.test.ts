@@ -5,10 +5,21 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { MAC_UPDATE_SCRIPT, prepareMacUpdate, validateUpdateBundle } from "./mac-update";
+import { MAC_UPDATE_SCRIPT, prepareMacUpdate, validateUpdateBundle, verifyMacUpdateSignature } from "./mac-update";
 
 const exec = promisify(execFile);
 const info = { CFBundleIdentifier: "test.app", CFBundleShortVersionString: "2.2.4", CFBundleExecutable: "App" };
+
+test("签名校验仅接受完整签名或明确的未签名状态，不放行损坏签名和执行错误", async () => {
+  assert.equal(await verifyMacUpdateSignature("App.app", async () => ({ stdout: "", stderr: "" })), false);
+  const unsigned = Object.assign(new Error("未签名"), { code: 1, stderr: "App.app: code object is not signed at all\n" });
+  assert.equal(await verifyMacUpdateSignature("App.app", async () => { throw unsigned; }), true);
+  for (const failure of [
+    Object.assign(new Error("签名损坏"), { code: 1, stderr: "App.app: a sealed resource is missing or invalid\n" }),
+    Object.assign(new Error("子组件未签名"), { code: 1, stderr: "App.app: code object is not signed at all\nIn subcomponent: Helper.app\n" }),
+    Object.assign(new Error("工具失败"), { code: "ENOENT", stderr: "App.app: code object is not signed at all\n" }),
+  ]) await assert.rejects(verifyMacUpdateSignature("App.app", async () => { throw failure; }), (error) => error === failure);
+});
 
 test("只接受同一应用的更高版本和有效入口", () => {
   assert.equal(validateUpdateBundle(info, "test.app", "2.2.3"), "App");
