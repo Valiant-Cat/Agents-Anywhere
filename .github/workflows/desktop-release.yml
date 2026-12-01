@@ -98,7 +98,7 @@ jobs:
             python3 -c 'import json; assert json.load(open("release.json"))["isDraft"], "不覆盖正式 Release，请递增版本"'
           fi
           python3 scripts/release-config.py "$RELEASE_TAG"
-          echo 'matrix={"include":[{"os":"macos-15","platform":"mac","arch":"universal","extension":"dmg","asset":"Agents-Anywhere-latest.dmg"},{"os":"windows-latest","platform":"win","arch":"x64","extension":"exe","asset":"Agents-Anywhere-Setup-latest.exe"}]}' >> "$GITHUB_OUTPUT"
+          echo 'matrix={"include":[{"os":"macos-15-intel","platform":"mac","arch":"universal","extension":"dmg","asset":"Agents-Anywhere-latest.dmg"},{"os":"windows-latest","platform":"win","arch":"x64","extension":"exe","asset":"Agents-Anywhere-Setup-latest.exe"}]}' >> "$GITHUB_OUTPUT"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -139,7 +139,7 @@ jobs:
         run: |
           python3 -m unittest discover -s release-tools/scripts -p 'test_release_*.py'
           if [[ "$DESKTOP_ONLY" == "true" ]]; then
-            echo 'matrix={"include":[{"os":"macos-15","platform":"mac","arch":"universal","extension":"dmg","asset":"Agents-Anywhere-latest.dmg"},{"os":"windows-latest","platform":"win","arch":"x64","extension":"exe","asset":"Agents-Anywhere-Setup-latest.exe"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"os":"macos-15-intel","platform":"mac","arch":"universal","extension":"dmg","asset":"Agents-Anywhere-latest.dmg"},{"os":"windows-latest","platform":"win","arch":"x64","extension":"exe","asset":"Agents-Anywhere-Setup-latest.exe"}]}' >> "$GITHUB_OUTPUT"
             echo 'build_desktop=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi

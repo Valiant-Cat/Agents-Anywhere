@@ -16,18 +16,19 @@ retained_mobile = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(retained_mobile)
 
 PLATFORMS = {
-    "mac": ("desktop-mac", "Agents-Anywhere-latest.dmg", "build (macos-15,"),
-    "windows": ("desktop-win", "Agents-Anywhere-Setup-latest.exe", "build (windows-latest,"),
+    "mac": ("desktop-mac", "Agents-Anywhere-latest.dmg", "build ("),
+    "windows": ("desktop-win", "Agents-Anywhere-Setup-latest.exe", "build ("),
     "android": ("android-release", "Agents-Anywhere-latest.apk", "android / build"),
     "ios": (None, None, "ios / build"),
 }
+DESKTOP_JOB_MARKERS = {"mac": ", mac,", "windows": ", win,"}
 SIGNING_INPUTS = (
     "ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "IOS_CERTIFICATE_P12",
     "IOS_PROFILE", "ASC_KEY_ID", "ASC_ISSUER_ID", "MAC_CERT_P12_BASE64",
     "MACOS_SIGN_IDENTITY", "APPLE_ID", "APPLE_TEAM_ID", "WIN_CERT_P12_BASE64",
 )
 DESKTOP_MATRIX = [
-    {"os": "macos-15", "platform": "mac", "arch": "universal",
+    {"os": "macos-15-intel", "platform": "mac", "arch": "universal",
      "extension": "dmg", "asset": "Agents-Anywhere-latest.dmg"},
     {"os": "windows-latest", "platform": "win", "arch": "x64",
      "extension": "exe", "asset": "Agents-Anywhere-Setup-latest.exe"},
@@ -44,6 +45,12 @@ def reuse_runs():
     return runs
 
 
+def source_workflow(commit, path):
+    """读取产物源码提交中的发布工作流，而不是补跑时所在分支的版本。"""
+    return subprocess.check_output(
+        ["git", "show", f"{commit}:{path}"], text=False, timeout=60)
+
+
 def context(tag, commit):
     # 不记录私钥、口令或配置原文；证书材料参与摘要，防止换签名后误复用。
     settings = {
@@ -52,14 +59,13 @@ def context(tag, commit):
     }
     digest = hashlib.sha256(json.dumps(
         settings, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
-    root = Path(__file__).resolve().parents[1]
-    shared = (root / ".github/workflows/desktop-release.yml").read_bytes()
+    shared = source_workflow(commit, ".github/workflows/desktop-release.yml")
     recipes = {}
     for platform in PLATFORMS:
         extra = {"android": "android-release.yml", "ios": "ios-testflight.yml"}.get(platform)
         content = shared
         if extra:
-            content += (root / ".github/workflows" / extra).read_bytes()
+            content += source_workflow(commit, f".github/workflows/{extra}")
         recipes[platform] = hashlib.sha256(content).hexdigest()
     return {"schema": 1, "tag": tag, "commit": commit,
             "configuration_digest": digest, "recipes": recipes}
@@ -77,6 +83,8 @@ def verify_context(expected, actual, platform=None):
 
 def verify_job(platform, jobs):
     matches = [job for job in jobs if job["name"].startswith(PLATFORMS[platform][2])]
+    if platform in ("mac", "windows"):
+        matches = [job for job in matches if DESKTOP_JOB_MARKERS[platform] in job["name"]]
     if len(matches) != 1 or matches[0]["conclusion"] != "success":
         raise ValueError(f"{platform} 来源任务未成功，不能复用")
     if platform == "ios":

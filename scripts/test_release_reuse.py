@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,9 +17,16 @@ SPEC.loader.exec_module(reuse)
 
 
 class ReuseTest(unittest.TestCase):
+    def setUp(self):
+        self.commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path.cwd(),
+            text=True,
+        ).strip()
+
     def test_context_requires_exact_match(self):
         with patch.dict(os.environ, {}, clear=True):
-            record = reuse.context("v2.2.0.3", "a" * 40)
+            record = reuse.context("v2.2.0.3", self.commit)
             reuse.verify_context(record, record.copy())
             for key in record:
                 with self.subTest(key=key), self.assertRaises(ValueError):
@@ -28,15 +36,15 @@ class ReuseTest(unittest.TestCase):
 
     def test_signing_and_variables_affect_context(self):
         with patch.dict(os.environ, {}, clear=True):
-            record = reuse.context("v2.2.0.3", "a" * 40)
+            record = reuse.context("v2.2.0.3", self.commit)
             for key, value in (("IOS_PROFILE", "测试证书"),
                                ("RELEASE_VARIABLES", '{"CLOUD_SERVER_URL":"https://example.com"}')):
                 with patch.dict(os.environ, {key: value}):
-                    self.assertNotEqual(record, reuse.context("v2.2.0.3", "a" * 40))
+                    self.assertNotEqual(record, reuse.context("v2.2.0.3", self.commit))
 
     def test_only_changed_platform_recipe_blocks_reuse(self):
         with patch.dict(os.environ, {}, clear=True):
-            record = reuse.context("v2.2.0.3", "a" * 40)
+            record = reuse.context("v2.2.0.3", self.commit)
         other = {**record, "recipes": {**record["recipes"], "android": "已变更"}}
         reuse.verify_context(record, other, "mac")
         with self.assertRaises(ValueError):
@@ -53,6 +61,14 @@ class ReuseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reuse.verify_job("android", [{"name": "android / build", "conclusion": "failure"}])
         reuse.verify_job("android", [{"name": "android / build", "conclusion": "success"}])
+        reuse.verify_job("mac", [{
+            "name": "build (macos-15-intel, mac, universal, dmg, Agents-Anywhere-latest.dmg)",
+            "conclusion": "success",
+        }])
+        reuse.verify_job("windows", [{
+            "name": "build (windows-latest, win, x64, exe, Agents-Anywhere-Setup-latest.exe)",
+            "conclusion": "success",
+        }])
 
     def test_ios_upload_required(self):
         job = {"name": "ios / build", "conclusion": "success", "steps": []}
@@ -80,10 +96,16 @@ class ReuseTest(unittest.TestCase):
         record = {"schema": 1, "tag": "v2.2.0.3", "commit": "a" * 40,
                   "configuration_digest": "digest",
                   "recipes": {platform: "recipe" for platform in reuse.PLATFORMS}}
-        jobs = [{"name": prefix, "conclusion": "success", "steps": [
-            {"name": name, "conclusion": "success"}
-            for name in ("配置签名材料", "编译与测试", "上传构建")]}
-                for _, _, prefix in reuse.PLATFORMS.values()]
+        names = (
+            "build (macos-15-intel, mac, universal, dmg, Agents-Anywhere-latest.dmg)",
+            "build (windows-latest, win, x64, exe, Agents-Anywhere-Setup-latest.exe)",
+            "android / build",
+            "ios / build",
+        )
+        jobs = [{"name": name, "conclusion": "success", "steps": [
+            {"name": step, "conclusion": "success"}
+            for step in ("配置签名材料", "编译与测试", "上传构建")]}
+                for name in names]
 
         def api(endpoint):
             return {"repository": {"full_name": "owner/repo"},
@@ -124,6 +146,10 @@ class ReuseTest(unittest.TestCase):
         self.assertIn("needs.validate.outputs.build_desktop == 'true'", workflow)
         self.assertIn("always() && needs.validate.result == 'success'", workflow)
         self.assertIn("needs.publish.result == 'success'", workflow)
+        self.assertIn('"os":"macos-15-intel"', workflow)
+        self.assertIn("runs-on: macos-26-intel", (
+            Path(__file__).resolve().parents[1] /
+            ".github/workflows/ios-testflight.yml").read_text())
 
 
 if __name__ == "__main__":
