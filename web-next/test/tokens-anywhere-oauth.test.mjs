@@ -15,7 +15,7 @@ const { createRoot } = await import('react-dom/client')
 const { NextIntlClientProvider } = await import('next-intl')
 const hooks = registerSource()
 const { AuthProvider, useAuth } = await import('../src/components/auth/auth-context.tsx')
-const { TokensAnywhereOAuthFlow } = await import('../src/components/auth/mobile-oauth-page.tsx')
+const { DesktopOAuthFlow, TokensAnywhereOAuthFlow } = await import('../src/components/auth/mobile-oauth-page.tsx')
 const { LoginScreen } = await import('../src/components/auth/login-screen.tsx')
 const { RegisterScreen } = await import('../src/components/auth/register-screen.tsx')
 const { authApi } = await import('../src/features/auth/api.ts')
@@ -48,6 +48,37 @@ async function click(node, label) {
   assert.ok(button, `Missing ${label}`)
   await act(async () => button.click())
 }
+
+test('desktop authorization ends the spinner and offers a native hand-off retry', async t => {
+  window.localStorage.clear(); window.sessionStorage.clear()
+  const desktopParams = new URLSearchParams({
+    response_type: 'code',
+    client_id: 'agents-anywhere-desktop',
+    redirect_uri: 'agents-anywhere-desktop://oauth/callback',
+    code_challenge: 'a'.repeat(43),
+    code_challenge_method: 'S256',
+    state: 'desktop-state',
+  })
+  window.history.replaceState({}, '', `/#/desktop-oauth?${desktopParams}`)
+  window.localStorage.setItem('aa.session.v1', JSON.stringify({ ...account, accessToken: 'aa-session' }))
+  t.mock.method(authApi, 'config', async () => ({ needsBootstrap: false, registrationOpen: true, emailVerificationRequired: false }))
+  t.mock.method(authApi, 'me', async () => account)
+  t.mock.method(console, 'error', () => {})
+  const authorize = t.mock.method(authApi, 'authorizeOAuth', async () => ({
+    redirectUrl: 'agents-anywhere-desktop://oauth/callback?code=desktop-code&state=desktop-state',
+  }))
+  const node = document.createElement('div'); document.body.append(node)
+  const root = createRoot(node)
+  await act(async () => root.render(h(NextIntlClientProvider, { locale: 'en', messages, timeZone: 'UTC' }, h(AuthProvider, null, h(DesktopOAuthFlow)))))
+  t.after(async () => { await act(async () => root.unmount()); node.remove() })
+
+  await click(node, 'Continue')
+
+  assert.equal(authorize.mock.callCount(), 1)
+  assert.match(node.textContent, /The sign-in request was sent/)
+  assert.match(node.textContent, /Open again/)
+  assert.doesNotMatch(node.textContent, /Opening Agents Anywhere Desktop/)
+})
 
 test('existing session requires explicit approval and sends the original PKCE request', async t => {
   const authorize = t.mock.method(authApi, 'authorizeOAuth', async () => ({ redirectUrl: 'https://app.example.test/#/complete' }))

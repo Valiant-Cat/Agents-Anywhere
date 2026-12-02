@@ -18,6 +18,8 @@ import { RegisterScreen } from "./register-screen"
 const pluginMessages: Record<string, string> = {
   invalid: '授权链接无效，请回到 DSH 插件重新开始。',
   opening: '正在继续本机设置…',
+  launched: '登录请求已发送。请回到本机应用继续；如果应用没有响应，请再次打开。',
+  openAgain: '再次打开',
   title: '连接这台电脑',
   description: '授权 DSH 插件连接你的账号。',
   currentAccount: '当前账号', unknownAccount: '已登录账号',
@@ -58,24 +60,39 @@ function NativeOAuthFlow({ kind }: { kind: NativeOAuthKind | "web" }) {
   const { me, screen, loading, isAuthenticated, session, signOut } = useAuth()
   const [error, setError] = React.useState<string | null>(null)
   const [authorizing, setAuthorizing] = React.useState(false)
+  const [launchUrl, setLaunchUrl] = React.useState<string | null>(null)
 
   const oauthParams = React.useMemo(() => kind === "web" ? readWebOAuthParams(params) : readNativeOAuthParams(params, kind), [kind, params])
   const accessToken = session?.accessToken ?? null
 
+  const handOffToNativeApp = React.useCallback((url: string) => {
+    // Custom protocol navigation normally leaves this document in place. End
+    // the spinner explicitly so the browser shows a usable hand-off state.
+    window.location.assign(url)
+    setLaunchUrl(url)
+    setAuthorizing(false)
+  }, [])
+
   const authorize = React.useCallback(async (approved = true) => {
     if (!accessToken || !oauthParams) return
     setAuthorizing(true)
+    setLaunchUrl(null)
     const token = accessToken
     const payload = oauthParams
     setError(null)
     try {
       const result = await authApi.authorizeOAuth(token, { ...payload, approved })
+      if (kind !== "web") {
+        handOffToNativeApp(result.redirectUrl)
+        return
+      }
       window.location.assign(result.redirectUrl)
     } catch (err) {
       setAuthorizing(false)
+      setLaunchUrl(null)
       setError(err instanceof Error ? err.message : String(err))
     }
-  }, [accessToken, oauthParams])
+  }, [accessToken, handOffToNativeApp, kind, oauthParams])
 
   const switchAccount = React.useCallback(() => {
     const mobileOAuthHash = window.location.hash
@@ -103,6 +120,18 @@ function NativeOAuthFlow({ kind }: { kind: NativeOAuthKind | "web" }) {
   }
   if (loading || authorizing) {
     return <LoadingState className="min-h-screen bg-background" label={t("opening")} />
+  }
+  if (launchUrl) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-center">
+        <p role="status" className="max-w-sm text-sm leading-6 text-muted-foreground">
+          {t("launched")}
+        </p>
+        <Button variant="outline" onClick={() => window.location.assign(launchUrl)}>
+          {t("openAgain")}
+        </Button>
+      </main>
+    )
   }
   if (isAuthenticated && accessToken) {
     return (

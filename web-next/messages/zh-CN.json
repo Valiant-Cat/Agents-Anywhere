@@ -1458,7 +1458,9 @@
       "description": "Agents Anywhere iOS 将使用这个服务器账号登录。",
       "eyebrow": "手机登录",
       "invalid": "手机登录请求无效。",
+      "launched": "登录请求已发送。请回到 Agents Anywhere 完成登录；此页面可以关闭。",
       "opening": "正在打开 Agents Anywhere...",
+      "openAgain": "再次打开",
       "switchAccount": "使用其他账号",
       "title": "继续打开 App？",
       "unknownAccount": "已登录账号"
@@ -1470,7 +1472,9 @@
       "description": "Agents Anywhere Desktop 将使用这个服务器账号登录。",
       "eyebrow": "桌面端登录",
       "invalid": "桌面端登录请求无效。",
+      "launched": "登录请求已发送。请回到 Agents Anywhere Desktop 完成登录；此页面可以关闭。",
       "opening": "正在打开 Agents Anywhere Desktop...",
+      "openAgain": "再次打开",
       "switchAccount": "使用其他账号",
       "title": "继续打开 Desktop？",
       "unknownAccount": "已登录账号"
@@ -1560,6 +1564,8 @@
       "switchAccount": "使用其他账号",
       "cancel": "取消",
       "opening": "正在继续登录 Tokens Anywhere…",
+      "launched": "登录请求已发送。",
+      "openAgain": "再次打开",
       "invalid": "登录链接无效，请返回 Tokens Anywhere 重新发起登录。"
     }
   },

@@ -1458,7 +1458,9 @@
       "description": "Agents Anywhere for iOS wants to sign in with this server account.",
       "eyebrow": "Mobile sign-in",
       "invalid": "Invalid mobile login request.",
+      "launched": "The sign-in request was sent. Return to Agents Anywhere to finish signing in; you can close this page.",
       "opening": "Opening Agents Anywhere...",
+      "openAgain": "Open again",
       "switchAccount": "Use another account",
       "title": "Continue to the app?",
       "unknownAccount": "Signed-in account"
@@ -1470,7 +1472,9 @@
       "description": "Agents Anywhere Desktop wants to sign in with this server account.",
       "eyebrow": "Desktop sign-in",
       "invalid": "Invalid desktop login request.",
+      "launched": "The sign-in request was sent. Return to Agents Anywhere Desktop to finish signing in; you can close this page.",
       "opening": "Opening Agents Anywhere Desktop...",
+      "openAgain": "Open again",
       "switchAccount": "Use another account",
       "title": "Continue to Desktop?",
       "unknownAccount": "Signed-in account"
@@ -1560,6 +1564,8 @@
       "switchAccount": "Use another account",
       "cancel": "Cancel",
       "opening": "Continuing to Tokens Anywhere…",
+      "launched": "The sign-in request was sent.",
+      "openAgain": "Open again",
       "invalid": "This sign-in link is invalid. Return to Tokens Anywhere and try again."
     }
   },
