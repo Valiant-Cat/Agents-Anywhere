@@ -707,6 +707,28 @@ class CodexSdkClient:
         result = await thread.compact()
         return CodexCompactResult(payload=compact_result(result))
 
+    async def rename_thread(self, thread_id: str, name: str) -> None:
+        """重命名原生线程，确保 Codex 各端共享同一个标题。"""
+
+        cleaned = name.strip()
+        if not cleaned:
+            raise RuntimeInvalidRequestError("线程名称不能为空")
+        await ensure_codex_initialized(self._client)
+        request = getattr(codex_low_level_client(self._client), "request", None)
+        if callable(request):
+            await request(
+                "thread/name/set",
+                {"threadId": thread_id, "name": cleaned},
+            )
+            return
+        rename = getattr(self._client, "thread_set_name", None)
+        if callable(rename):
+            await maybe_await(rename(thread_id, cleaned))
+            return
+        raise RuntimeInvalidRequestError(
+            "当前 Codex SDK 客户端不支持修改线程名称"
+        )
+
     async def ensure_thread_resumed(
         self,
         low_level_client: Any,

@@ -54,6 +54,8 @@ async def _dashboard_snapshot(
         manager,
         runtime_state_cache,
         sessions,
+        capability_store=db,
+        user_id=user_id,
     )
     runtimes = await db.list_user_device_runtimes(user_id=user_id)
     return {

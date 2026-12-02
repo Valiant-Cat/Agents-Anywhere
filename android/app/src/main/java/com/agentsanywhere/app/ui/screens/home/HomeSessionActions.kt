@@ -84,8 +84,9 @@ internal fun HomeSessionActionOverlay(
     val colors = LocalAAColors.current
     val darkMode = colors.canvas == Color(0xFF09090B)
     val density = LocalDensity.current
+    val canRename = menu.session.canRename == true && !menu.session.id.startsWith("local:")
     var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
-    val menuHeight = 168.dp
+    val menuHeight = if (canRename) 168.dp else 118.dp
     val gap = 10.dp
     val margin = 18.dp
     val menuHeightPx = with(density) { menuHeight.toPx() }
@@ -192,22 +193,25 @@ private fun HomeSessionActionMenuCard(
     val border = if (darkMode) Color(0xFF2D2D2F) else Color(0xFFEFEDE9)
     val shadow = if (darkMode) Color(0x80000000) else Color(0x1A000000)
     val text = if (darkMode) Color(0xFFF4F4F5) else Color(0xFF2F302D)
+    val canRename = session.canRename == true && !session.id.startsWith("local:")
 
     Column(
         modifier = modifier
-            .height(168.dp)
+            .height(if (canRename) 168.dp else 118.dp)
             .shadow(34.dp, RoundedCornerShape(22.dp), ambientColor = shadow, spotColor = shadow)
             .clip(RoundedCornerShape(22.dp))
             .background(surface)
             .border(1.dp, border, RoundedCornerShape(22.dp))
             .padding(vertical = 7.dp),
     ) {
-        HomeSessionActionMenuRow(
-            label = stringResource(R.string.home_rename),
-            iconRes = if (darkMode) R.drawable.ic_session_action_rename_white else R.drawable.ic_session_action_rename_black,
-            textColor = text,
-            onClick = onRename,
-        )
+        if (canRename) {
+            HomeSessionActionMenuRow(
+                label = stringResource(R.string.home_rename),
+                iconRes = if (darkMode) R.drawable.ic_session_action_rename_white else R.drawable.ic_session_action_rename_black,
+                textColor = text,
+                onClick = onRename,
+            )
+        }
         HomeSessionActionMenuRow(
             label = stringResource(if (session.archived) R.string.home_unarchive else R.string.home_archive),
             iconRes = if (darkMode) R.drawable.ic_session_action_archive_white else R.drawable.ic_session_action_archive_black,

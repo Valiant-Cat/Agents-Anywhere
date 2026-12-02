@@ -234,6 +234,7 @@ final class V2DashboardRepository {
     }
     private func merge(_ current: V2SessionMeta?, _ incoming: V2SessionMeta) -> V2SessionMeta {
         var value = current.map { $0.updatedSeq > incoming.updatedSeq ? $0 : incoming } ?? incoming
+        if value.canRename == nil { value.canRename = current?.canRename }
         value.lastReadSeq = max(current?.lastReadSeq ?? 0, incoming.lastReadSeq)
         if value.lastReadSeq >= value.latestTurnEndSeq { value.unread = false }
         return reconcile(value)

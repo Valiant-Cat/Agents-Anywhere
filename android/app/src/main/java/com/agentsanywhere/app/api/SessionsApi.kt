@@ -768,6 +768,7 @@ class SessionsApi(
             lastItemOrderSeq = optNullableInt("lastItemOrderSeq"),
             sortAt = optNullableString("sortAt"),
             updatedSeq = optInt("updatedSeq", 0),
+            canRename = if (has("canRename")) optBoolean("canRename", false) else null,
             runtimeId = runtimeId,
             runtimeType = runtimeType,
             runtimeName = runtimeName,

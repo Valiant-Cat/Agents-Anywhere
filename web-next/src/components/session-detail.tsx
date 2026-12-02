@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils"
 import { dashboardApi } from "@/features/dashboard/api"
 import type {
   Notice,
+  ProtocolCapabilitySet,
   SessionLocalTimelineState,
   SessionRuntimeState,
   SessionView,
@@ -95,6 +96,7 @@ type SessionDetailProps = {
 export type SessionMemorySnapshot = {
   session: SessionView
   state?: SessionRuntimeState | null
+  effectiveCapabilities: ProtocolCapabilitySet | null
   items: TimelineItem[]
   notices: Notice[]
   nextSeq: number
@@ -604,6 +606,7 @@ function SessionDetailVisit({
     onMemorySnapshotUpdated?.({
       session: state.session,
       state: state.state ?? null,
+      effectiveCapabilities: state.effectiveCapabilities,
       items: state.items,
       notices: state.notices,
       nextSeq: state.nextSeq,

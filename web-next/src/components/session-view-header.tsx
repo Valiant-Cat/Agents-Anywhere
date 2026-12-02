@@ -18,6 +18,7 @@ import { useTranslations } from "next-intl"
 import type { SessionView as SessionViewModel } from "@/lib/demo-api"
 import { runtimeLabel } from "@/components/session/session-utils"
 import { sessionRuntimeType } from "@/features/dashboard/runtime-instances"
+import { CAPABILITY, capabilityIsUsable } from "@/components/session/capabilities"
 
 type SessionViewHeaderProps = {
   session: SessionViewModel
@@ -45,6 +46,14 @@ export function SessionViewHeader({
   const [editingTitle, setEditingTitle] = React.useState(false)
   const [titleDraft, setTitleDraft] = React.useState(session.title ?? "")
   const [renaming, setRenaming] = React.useState(false)
+  const canRename = capabilityIsUsable(
+    memorySnapshot?.effectiveCapabilities,
+    CAPABILITY.rename,
+    {
+      runtimeId: session.runtimeId ?? session.runtime,
+      runtimeType: session.runtimeType ?? session.runtime,
+    },
+  )
 
   React.useEffect(() => {
     if (!editingTitle) setTitleDraft(session.title ?? "")
@@ -79,7 +88,7 @@ export function SessionViewHeader({
   return (
     <WorkspaceHeader overlay>
       <DashboardSidebarToggle />
-      {editingTitle ? (
+      {canRename && editingTitle ? (
         <Input
           autoFocus
           value={titleDraft}
@@ -100,7 +109,7 @@ export function SessionViewHeader({
           aria-label={tSession("renameTitle")}
           className="h-8 min-w-0 max-w-[min(28rem,40vw)] flex-1 rounded-xl text-sm"
         />
-      ) : (
+      ) : canRename ? (
         <button
           type="button"
           className="min-w-0 truncate rounded-md px-1 text-left text-sm font-medium hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -112,6 +121,10 @@ export function SessionViewHeader({
         >
           {session.title}
         </button>
+      ) : (
+        <span className="min-w-0 truncate px-1 text-sm font-medium">
+          {session.title}
+        </span>
       )}
       <SessionMetaBadge
         session={session}

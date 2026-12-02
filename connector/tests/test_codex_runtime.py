@@ -40,6 +40,7 @@ from connector.runtime_protocol import (
     CAPABILITY_RUNTIME_CONFIG,
     CAPABILITY_SESSION_COMMANDS,
     CAPABILITY_SESSION_INTERRUPT,
+    CAPABILITY_SESSION_RENAME,
     CAPABILITY_SESSION_SEND_MESSAGE,
     CAPABILITY_SESSION_STEER,
     ArtifactTimelineItem,
@@ -57,6 +58,7 @@ from connector.runtime_protocol import (
     RuntimeConfig,
     RuntimeInvalidRequestError,
     RuntimeUnsupportedError,
+    RuntimeWorkflowRequest,
     SessionNotice,
     SessionSourceObservation,
     SystemTimelineItem,
@@ -696,6 +698,12 @@ class FakeCodexClient:
     async def compact_thread(self, thread_id: str) -> CodexCompactResult:
         result = self.record_request("thread/compact/start", {"threadId": thread_id})
         return CodexCompactResult(payload=result)
+
+    async def rename_thread(self, thread_id: str, name: str) -> None:
+        self.record_request(
+            "thread/name/set",
+            {"threadId": thread_id, "name": name},
+        )
 
     async def respond(
         self,
@@ -1867,6 +1875,8 @@ async def _test_codex_runtime_reports_idle_session_capabilities() -> None:
     assert capabilities[CAPABILITY_SESSION_COMMANDS].supported is True
     assert capabilities[CAPABILITY_SESSION_COMMANDS].available is True
     assert capabilities[CAPABILITY_SESSION_COMMANDS].unavailable_reason is None
+    assert capabilities[CAPABILITY_SESSION_RENAME].supported is True
+    assert capabilities[CAPABILITY_SESSION_RENAME].available is True
     assert capabilities[CAPABILITY_RUNTIME_ATTACHMENT].available is True
     assert capabilities[CAPABILITY_SESSION_INTERRUPT].available is False
     assert capabilities[CAPABILITY_SESSION_INTERRUPT].unavailable_reason == (
@@ -1946,6 +1956,53 @@ async def _test_codex_runtime_reports_running_session_capabilities() -> None:
     assert capabilities[CAPABILITY_SESSION_STEER].available is True
 
 
+def test_codex_runtime_renames_native_thread_from_agent_operation() -> None:
+    asyncio.run(_test_codex_runtime_renames_native_thread_from_agent_operation())
+
+
+async def _test_codex_runtime_renames_native_thread_from_agent_operation() -> None:
+    client = FakeCodexClient()
+    runtime = CodexRuntime(config=_config(), host=FakeHost(), client=client)
+
+    result = await runtime.execute_workflow(
+        RuntimeWorkflowRequest(
+            "agent_operation",
+            {
+                "sessionId": "sess_1",
+                "externalSessionId": "thread_1",
+                "operation": "session.rename",
+                "operationId": "rename_1",
+                "values": {"title": "  Renamed  "},
+            },
+        )
+    )
+
+    assert result.values == {
+        "operationId": "rename_1",
+        "phase": "completed",
+        "title": "Renamed",
+    }
+    assert client.requests[-1] == (
+        "thread/name/set",
+        {"threadId": "thread_1", "name": "Renamed"},
+    )
+
+
+def test_codex_sdk_rename_thread_uses_low_level_name_method() -> None:
+    asyncio.run(_test_codex_sdk_rename_thread_uses_low_level_name_method())
+
+
+async def _test_codex_sdk_rename_thread_uses_low_level_name_method() -> None:
+    sdk_client = _LazyLowLevelSdkClient()
+    client = CodexSdkClient(sdk_client, sdk=_SdkWithHandles())
+
+    await client.rename_thread("thread_1", "Renamed")
+
+    assert sdk_client.low_level.requests == [
+        ("thread/name/set", {"threadId": "thread_1", "name": "Renamed"}),
+    ]
+
+
 def test_codex_runtime_reports_idle_after_no_active_turn() -> None:
     asyncio.run(_test_codex_runtime_reports_idle_after_no_active_turn())
 
@@ -2008,6 +2065,35 @@ def test_codex_thread_sync_marker_tracks_recency() -> None:
     assert before is not None
     assert after is not None
     assert before != after
+
+
+def test_codex_thread_sync_marker_tracks_title_and_cwd() -> None:
+    before = thread_sync_marker(
+        {
+            "name": "Old title",
+            "cwd": "/repo/old",
+            "updatedAt": 1_700_000_000,
+        }
+    )
+    renamed = thread_sync_marker(
+        {
+            "name": "New title",
+            "cwd": "/repo/old",
+            "updatedAt": 1_700_000_000,
+        }
+    )
+    moved = thread_sync_marker(
+        {
+            "name": "New title",
+            "cwd": "/repo/new",
+            "updatedAt": 1_700_000_000,
+        }
+    )
+
+    assert before is not None
+    assert renamed is not None
+    assert moved is not None
+    assert len({before, renamed, moved}) == 3
 
 
 async def _test_codex_runtime_lists_sessions_from_thread_list() -> None:
@@ -2279,13 +2365,13 @@ async def _test_codex_runtime_session_sync_force_requires_timeline() -> None:
     assert forced[0].metadata["sync"]["requires_timeline_sync"] is True
 
 
-def test_codex_runtime_session_sync_marker_allows_rename_only_meta_update() -> None:
+def test_codex_runtime_session_sync_marker_syncs_rename_only_meta_update() -> None:
     asyncio.run(
-        _test_codex_runtime_session_sync_marker_allows_rename_only_meta_update()
+        _test_codex_runtime_session_sync_marker_syncs_rename_only_meta_update()
     )
 
 
-async def _test_codex_runtime_session_sync_marker_allows_rename_only_meta_update() -> (
+async def _test_codex_runtime_session_sync_marker_syncs_rename_only_meta_update() -> (
     None
 ):
     client = FakeCodexClient()
@@ -2313,8 +2399,15 @@ async def _test_codex_runtime_session_sync_marker_allows_rename_only_meta_update
     sessions = await runtime.list_sessions(limit=10)
 
     assert sessions[0].title == "Renamed"
-    assert sessions[0].metadata["sync"]["changed"] is False
-    assert sessions[0].metadata["sync"]["requires_timeline_sync"] is False
+    assert sessions[0].metadata["sync"]["changed"] is True
+    assert sessions[0].metadata["sync"]["requires_timeline_sync"] is True
+    prepared = await runtime.prepare_session_timeline_sync(
+        sessions[0].session_id,
+        sessions[0].external_session_id,
+    )
+    assert prepared is not None
+    assert prepared.commit is not None
+    await prepared.commit()
     assert host.sync_states["codex/session-sync/thread_1"]["title"] == "Renamed"
 
 
@@ -6991,6 +7084,7 @@ class _FakeLowLevelCodexServer:
         self.thread_starts: list[Any] = []
         self.thread_resumes: list[tuple[str, Any]] = []
         self.turn_starts: list[tuple[str, str, Any]] = []
+        self.requests: list[tuple[str, Any]] = []
 
     async def thread_start(self, params: Any) -> Any:
         self.thread_starts.append(params)
@@ -7003,6 +7097,10 @@ class _FakeLowLevelCodexServer:
     async def turn_start(self, thread_id: str, content: str, params: Any) -> Any:
         self.turn_starts.append((thread_id, content, params))
         return _SdkLowLevelTurnResult("turn_low")
+
+    async def request(self, method: str, params: Any, **_kwargs: Any) -> Any:
+        self.requests.append((method, params))
+        return {}
 
 
 @dataclass

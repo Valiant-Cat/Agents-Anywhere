@@ -191,6 +191,8 @@ POST  /sessions/unarchive
 
 `GET /sessions` returns SessionMeta summaries for dashboard/list views. It may
 include connector presence, but must not include runtime state as durable fact.
+会话摘要会按可用的 `session.rename` 能力投影可选的 `canRename`，让侧栏可以隐藏
+不支持的重命名操作，同时无需为每一行单独请求能力。
 
 `GET /sessions/list` returns `{ sessions, serverTime }` with the complete owned
 SessionMeta inventory, including active and archived sessions across all projects.
@@ -201,7 +203,7 @@ not read the timeline or call each session's runtime: `lastItemAt` and
 timeline write keeps on the session. The paginated
 `GET /sessions` endpoint retains its cursor/filter contract for other callers.
 
-`PATCH /sessions/{sessionId}/meta` updates only Server-owned display metadata:
+`PATCH /sessions/{sessionId}/meta` 更新展示元数据：
 
 ```json
 {
@@ -210,6 +212,12 @@ timeline write keeps on the session. The paginated
   "archived": false
 }
 ```
+
+只有 Connector 发布可用的 `session.rename` 能力时才接受 `title` 字段。Server
+会先把标题发送给 Connector，并且仅在原生运行时重命名成功后更新自身副本。能力
+缺失或不可用时，请求以 `session_rename_unsupported` 失败；客户端不得提供仅在
+Server 侧生效的重命名降级方案。后续原生标题更新仍是最终来源，并会覆盖
+Agents Anywhere 中的标题。
 
 `POST /sessions/read` accepts a direct JSON array of session ids:
 

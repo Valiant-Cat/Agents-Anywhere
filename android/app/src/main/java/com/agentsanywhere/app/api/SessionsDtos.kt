@@ -26,6 +26,7 @@ data class RemoteSession(
     val lastItemOrderSeq: Int?,
     val sortAt: String?,
     val updatedSeq: Int,
+    val canRename: Boolean? = null,
     val runtimeId: String = runtime,
     val runtimeType: String = runtime,
     val runtimeName: String = runtimeType,

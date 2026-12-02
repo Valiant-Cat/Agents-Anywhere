@@ -88,3 +88,73 @@ def test_recovery_status_query_keeps_authorization_and_routes_same_operation():
         assert len(calls) == count
 
     asyncio.run(run())
+
+
+def test_session_rename_does_not_require_takeover():
+    async def run():
+        calls = []
+        session = SimpleNamespace(
+            connectorId="device",
+            runtimeId="codex-instance",
+            runtime="codex",
+            takeover=False,
+        )
+
+        async def get_session(session_id, *, user_id):
+            assert user_id == "account" and session_id == "session"
+            return session
+
+        async def get_runtime(device, runtime_id, *, user_id):
+            assert (device, runtime_id, user_id) == (
+                "device",
+                "codex-instance",
+                "account",
+            )
+
+        async def request(device, method, values, **kwargs):
+            calls.append((method, values))
+            if method == "session.capabilities":
+                return {
+                    "capabilitySet": {
+                        "capabilities": [
+                            {
+                                "capabilityId": "session.rename",
+                                "supported": True,
+                                "available": True,
+                                "allowed": True,
+                            }
+                        ]
+                    }
+                }
+            return {"phase": "completed"}
+
+        service = RuntimeWorkflowService(
+            SimpleNamespace(get_session=get_session),
+            SimpleNamespace(request=request),
+            SimpleNamespace(get_runtime=get_runtime),
+        )
+        result = await service.session_action(
+            "session",
+            "session.agent.operate",
+            {
+                "operation": "session.rename",
+                "operationId": "rename",
+                "values": {"title": "Renamed"},
+            },
+            user_id="account",
+        )
+
+        assert result["phase"] == "completed"
+        assert calls[-1] == (
+            "session.agent.operate",
+            {
+                "runtime": "codex",
+                "runtimeId": "codex-instance",
+                "sessionId": "session",
+                "operation": "session.rename",
+                "operationId": "rename",
+                "values": {"title": "Renamed"},
+            },
+        )
+
+    asyncio.run(run())

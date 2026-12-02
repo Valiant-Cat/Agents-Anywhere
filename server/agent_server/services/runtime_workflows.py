@@ -220,7 +220,15 @@ class RuntimeWorkflowService:
         session = await self.store.get_session(session_id, user_id=user_id)
         if (
             method not in {"session.tree", "session.configuration.get"}
-            and not (method == "session.agent.operate" and values.get("operation") in {"authentication.status", "resources.get", "queue.get"})
+            and not (
+                method == "session.agent.operate"
+                and values.get("operation") in {
+                    "authentication.status",
+                    "resources.get",
+                    "queue.get",
+                    "session.rename",
+                }
+            )
             and not session.takeover
         ):
             raise WorkflowError("takeover_required", "请先授权工作台控制此会话。")

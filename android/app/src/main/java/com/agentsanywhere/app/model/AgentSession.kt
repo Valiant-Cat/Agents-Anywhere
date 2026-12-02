@@ -24,6 +24,7 @@ data class AgentSession(
     val live: Boolean,
     val sortKey: String,
     val updatedSeq: Int,
+    val canRename: Boolean? = null,
     val runtimeId: String = runtime,
     val runtimeType: String = runtime,
     val runtimeName: String = runtimeLabel,

@@ -85,6 +85,7 @@ export type SessionView = {
   lastItemOrderSeq?: number | null
   sortAt?: string | null
   updatedSeq: number
+  canRename?: boolean
   effectiveRunMode?: "chat" | "terminal" | null
   runtimeSettings?: Record<string, unknown> | null
   updatedAt: string // UI convenience field (not in backend)

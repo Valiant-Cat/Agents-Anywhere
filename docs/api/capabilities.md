@@ -43,6 +43,7 @@ Examples:
 ```text
 session.send_message
 session.queue
+session.rename
 session.steer
 session.interrupt
 session.selection.update
@@ -56,6 +57,10 @@ session.catalog.permission
 Connector: it is supported whenever the runtime supports `session.send_message`,
 and stays available while a turn runs. See
 [运行中排队消息](session-message-queue.md).
+
+只有 Connector 实现原生会话标题更新时才会发布 `session.rename`。Connector
+未声明该能力时，Server 不会注入，客户端也不得显示重命名入口。重命名成功时，
+Server 先写入原生运行时，再同步更新 Agents Anywhere；后续同步仍以原生标题为准。
 
 Session-scoped capability is RuntimeLive. It can change while a turn is running,
 while a command is executing, while the runtime is compacting context, or after

@@ -194,6 +194,7 @@ function mapSession(session: RealSessionView): SessionView {
     lastItemOrderSeq: session.lastItemOrderSeq,
     sortAt: session.sortAt,
     updatedSeq: session.updatedSeq,
+    canRename: session.canRename,
     effectiveRunMode: session.effectiveRunMode,
     runtimeSettings: session.runtimeSettings ?? null,
     updatedAt: relativeSessionTime(session),
@@ -545,6 +546,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     current: SessionView | undefined,
     incoming: SessionView,
   ): SessionView => {
+    const merged = {
+      ...incoming,
+      canRename: incoming.canRename ?? current?.canRename,
+    }
     const appliedSeq = sessionStreamSeqRef.current.get(incoming.id)
     const shouldWaitForTimeline = Boolean(
       current &&
@@ -556,13 +561,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (shouldWaitForTimeline && current) {
       pendingSessionIndicatorRef.current.set(incoming.id, incoming)
       return {
-        ...incoming,
+        ...merged,
         status: current.status,
         unread: current.unread,
       }
     }
     pendingSessionIndicatorRef.current.delete(incoming.id)
-    return incoming
+    return merged
   }, [])
 
   // Derive page state from hash — start at "home" for safe SSR, correct on mount.

@@ -19,16 +19,18 @@ from agent_server.core.capabilities import (
     SESSION_CONFIGURATION_UPDATE,
     SESSION_EXECUTION_POSITION_READ,
     SESSION_EXECUTION_POSITION_SELECT,
+    SESSION_GOAL,
     SESSION_INTERACTION_APPROVAL,
     SESSION_INTERRUPT,
     SESSION_PLAN_DOCUMENT,
     SESSION_PLAN_REVIEW,
-    SESSION_GOAL,
     SESSION_PLANNING,
     SESSION_QUEUE,
     SESSION_RECOVER,
+    SESSION_RENAME,
     SESSION_SEND_MESSAGE,
     SESSION_STEER,
+    capability_is_usable,
 )
 from agent_server.core.message_queue import MESSAGE_QUEUE_MAX_ITEMS
 from agent_server.core.models import SessionView
@@ -49,6 +51,7 @@ _INHERITED_RUNTIME_CAPABILITY_IDS = (
     SESSION_INTERRUPT,
     SESSION_STEER,
     SESSION_INTERACTION_APPROVAL,
+    SESSION_RENAME,
     SESSION_COMMANDS,
     SESSION_GOAL,
     SESSION_PLANNING,
@@ -205,6 +208,14 @@ async def publish_connector_session_capabilities(
                     ))
                     stamp = current_stamp
                 effective_capabilities = index.project(session)
+                session = session.model_copy(
+                    update={
+                        "canRename": capability_is_usable(
+                            effective_capabilities,
+                            SESSION_RENAME,
+                        ),
+                    }
+                )
                 if active.get(connector_id) is not token:
                     return
                 await publisher.publish(
@@ -308,7 +319,15 @@ class SessionCapabilityIndex:
         for capability_id in _INHERITED_RUNTIME_CAPABILITY_IDS:
             source = next((group[capability_id] for group in groups
                            if capability_id in group), None)
-            if source is None and capability_id in {SESSION_CLOSE, SESSION_RECOVER, SESSION_EXECUTION_POSITION_READ, SESSION_EXECUTION_POSITION_SELECT, SESSION_CONFIGURATION_READ, SESSION_CONFIGURATION_UPDATE}:
+            if source is None and capability_id in {
+                SESSION_CLOSE,
+                SESSION_RECOVER,
+                SESSION_RENAME,
+                SESSION_EXECUTION_POSITION_READ,
+                SESSION_EXECUTION_POSITION_SELECT,
+                SESSION_CONFIGURATION_READ,
+                SESSION_CONFIGURATION_UPDATE,
+            }:
                 continue
             capabilities.append(platform_scoped_session_capability(
                 session, capability_id, source,
@@ -380,7 +399,14 @@ def platform_scoped_session_capability(
     )
     runtime_allowed = source_capability.allowed if source_capability is not None else True
     available = supported and runtime_available and online
-    allowed = runtime_allowed and (session.takeover or capability_id in {SESSION_EXECUTION_POSITION_READ, SESSION_CONFIGURATION_READ})
+    allowed = runtime_allowed and (
+        session.takeover
+        or capability_id in {
+            SESSION_EXECUTION_POSITION_READ,
+            SESSION_CONFIGURATION_READ,
+            SESSION_RENAME,
+        }
+    )
     unavailable_reason = platform_unavailable_reason(
         source_capability,
         supported,

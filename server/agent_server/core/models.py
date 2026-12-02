@@ -894,6 +894,8 @@ class SessionView(BaseModel):
     lastItemOrderSeq: int | None = None
     sortAt: str | None = None
     updatedSeq: int
+    # 列表投影直接携带重命名能力，避免侧栏为每一行单独请求能力。
+    canRename: bool | None = None
 
     @model_validator(mode="after")
     def _normalize_runtime_identity(self) -> SessionView:

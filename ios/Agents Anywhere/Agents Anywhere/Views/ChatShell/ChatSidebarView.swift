@@ -404,9 +404,11 @@ struct ChatSidebarSessionRow: View {
             Button(action: onOpen) {
                 Label(String(localized: "Open"), systemImage: "folder.fill")
             }
-            Button(action: beginRename) {
-                Label(String(localized: "Rename"), systemImage: "pencil")
-            }.disabled(session.id.hasPrefix("local:"))
+            if session.canRename && !session.id.hasPrefix("local:") {
+                Button(action: beginRename) {
+                    Label(String(localized: "Rename"), systemImage: "pencil")
+                }
+            }
             Button(action: onTogglePinned) {
                 if session.pinned {
                     Label(String(localized: "Unpin"), systemImage: "pin")

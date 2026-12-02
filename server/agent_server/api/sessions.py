@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from typing import Any
+from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -30,6 +31,7 @@ from agent_server.api.server_push_websocket import (
 from agent_server.core.capabilities import (
     SESSION_COMMANDS,
     SESSION_INTERACTION_APPROVAL,
+    SESSION_RENAME,
     capability_is_usable,
 )
 from agent_server.core.events import (
@@ -455,6 +457,8 @@ async def list_sessions(
             manager,
             runtime_state_cache,
             sessions,
+            capability_store=db,
+            user_id=user_id,
         ),
         "hasMore": has_more,
         "nextCursor": next_cursor,
@@ -475,7 +479,13 @@ async def list_session_inventory(
         await timeline_write_buffer.flush_through(session_id)
     sessions = await db.list_session_inventory(user_id=user_id)
     return {
-        "sessions": await project_session_meta_for_dashboard(manager, runtime_state_cache, sessions),
+        "sessions": await project_session_meta_for_dashboard(
+            manager,
+            runtime_state_cache,
+            sessions,
+            capability_store=db,
+            user_id=user_id,
+        ),
         "serverTime": utc_now(),
     }
 
@@ -521,10 +531,97 @@ async def patch_session_meta(
 
     async with timeline_write_buffer.session_fence(session_id):
         if payload.title is not None:
+            title = payload.title.strip()
+            if not title:
+                raise HTTPException(status_code=422, detail="title must not be empty")
+            session = await with_effective_session_connector_status(manager, session)
+            runtime_capabilities = await read_session_capabilities_from_connector(
+                manager,
+                session,
+            )
+            effective_capabilities = derive_session_effective_capabilities(
+                session=session,
+                runtime_capabilities=runtime_capabilities,
+            )
+            if not capability_is_usable(effective_capabilities, SESSION_RENAME):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "session_rename_unsupported",
+                        "message": "该 Connector 不支持重命名，请在原生 Agent 中修改会话名称。",
+                    },
+                )
+            try:
+                result = await manager.request(
+                    session.connectorId,
+                    "session.agent.operate",
+                    {
+                        "runtime": session.runtime,
+                        "runtimeId": session.runtimeId or session.runtime,
+                        "sessionId": session.id,
+                        "externalSessionId": session.externalSessionId,
+                        "operation": SESSION_RENAME,
+                        "operationId": f"rename_{uuid4().hex}",
+                        "values": {"title": title},
+                    },
+                    timeout=20,
+                )
+            except ConnectorOfflineError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "connector_offline",
+                        "message": "Connector 离线，无法同步会话名称。",
+                    },
+                ) from exc
+            except TimeoutError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "session_rename_outcome_unknown",
+                        "message": "重命名请求结果未知，请回到会话确认名称。",
+                        "queryBeforeRetry": True,
+                    },
+                ) from exc
+            except ConnectorRpcError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail={
+                        "code": exc.code,
+                        "message": exc.message or "Connector 未能重命名会话。",
+                    },
+                ) from exc
+            if not isinstance(result, dict):
+                raise HTTPException(
+                    status_code=502,
+                    detail={
+                        "code": "invalid_runtime_response",
+                        "message": "Connector 返回了无效的重命名结果。",
+                    },
+                )
+            phase = result.get("phase")
+            if result.get("ok") is False or phase in {"rejected", "outcome_unknown"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": (
+                            result.get("code")
+                            or (
+                                "session_rename_outcome_unknown"
+                                if phase == "outcome_unknown"
+                                else "session_rename_rejected"
+                            )
+                        ),
+                        "message": (
+                            result.get("message")
+                            or "Connector 未能重命名会话。"
+                        ),
+                    },
+                )
             try:
                 session = await db.rename_session(
                     session_id,
-                    payload.title,
+                    title,
                     user_id=user_id,
                 )
             except ValueError as exc:
@@ -550,6 +647,8 @@ async def patch_session_meta(
         session_id=session.id,
         reason="session.updated",
     )
+    if payload.title is not None:
+        session = session.model_copy(update={"canRename": True})
     return SessionResponse(
         session=await with_effective_session_connector_status(manager, session),
         serverTime=utc_now(),

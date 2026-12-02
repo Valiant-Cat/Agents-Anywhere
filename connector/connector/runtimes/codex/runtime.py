@@ -26,6 +26,8 @@ from connector.runtime_protocol import (
     RuntimeSessionStateCache,
     RuntimeTimelineSnapshot,
     RuntimeUnsupportedError,
+    RuntimeWorkflowRequest,
+    RuntimeWorkflowResult,
     SessionMeta,
     SessionNotice,
     SessionState,
@@ -780,6 +782,47 @@ class CodexRuntime(AgentRuntime):
             client_available=self.client is not None,
         )
         return codex_runtime_capabilities(context)
+
+    async def execute_workflow(
+        self,
+        request: RuntimeWorkflowRequest,
+    ) -> RuntimeWorkflowResult:
+        if request.operation != "agent_operation":
+            return await super().execute_workflow(request)
+
+        values = dict(request.values)
+        if values.get("operation") != "session.rename":
+            return await super().execute_workflow(request)
+        if self.client is None:
+            raise RuntimeUnsupportedError("codex_unavailable")
+
+        session_id = values.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise RuntimeUnsupportedError("session_id_required")
+        operation_values = values.get("values")
+        title = (
+            operation_values.get("title")
+            if isinstance(operation_values, Mapping)
+            else None
+        )
+        if not isinstance(title, str) or not title.strip():
+            raise RuntimeUnsupportedError("title_required")
+        thread_id = values.get("externalSessionId")
+        if not isinstance(thread_id, str) or not thread_id:
+            state = self._session_states.get(session_id)
+            thread_id = state.external_session_id if state is not None else None
+        if not thread_id:
+            raise RuntimeUnsupportedError("native_session_unbound")
+
+        cleaned = title.strip()
+        await self.client.rename_thread(thread_id, cleaned)
+        return RuntimeWorkflowResult(
+            {
+                "operationId": values.get("operationId"),
+                "phase": "completed",
+                "title": cleaned,
+            }
+        )
 
     async def list_model_catalog(
         self,

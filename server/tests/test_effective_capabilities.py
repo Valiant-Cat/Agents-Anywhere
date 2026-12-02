@@ -7,6 +7,7 @@ import pytest
 
 from agent_server.core.capabilities import (
     SESSION_INTERRUPT,
+    SESSION_RENAME,
     SESSION_SEND_MESSAGE,
     capability_is_usable,
     find_capability,
@@ -106,6 +107,37 @@ def test_effective_capabilities_apply_session_takeover_to_allowed() -> None:
     assert send.unavailableReason == "session_not_taken_over"
     assert interrupt is not None
     assert interrupt.allowed is False
+
+
+def test_session_rename_does_not_require_takeover_and_is_omitted_when_unsupported():
+    session = _session(takeover=False)
+    runtime_capabilities = ProtocolCapabilitySet(
+        revision=2,
+        capabilities=[
+            ProtocolCapability(
+                capabilityId=SESSION_RENAME,
+                scope="session",
+                runtime="codex",
+                sessionId=session.id,
+            ),
+        ],
+    )
+
+    effective = derive_session_effective_capabilities(
+        session=session,
+        runtime_capabilities=runtime_capabilities,
+    )
+
+    rename = find_capability(effective, SESSION_RENAME)
+    assert rename is not None
+    assert capability_is_usable(effective, SESSION_RENAME) is True
+    assert rename.unavailableReason is None
+
+    without_rename = derive_session_effective_capabilities(
+        session=session,
+        runtime_capabilities=ProtocolCapabilitySet(revision=3),
+    )
+    assert find_capability(without_rename, SESSION_RENAME) is None
 
 
 def test_effective_capabilities_use_runtime_session_fact_not_session_status() -> None:
@@ -299,10 +331,12 @@ def test_presence_change_publishes_reprojected_session_capabilities() -> None:
     assert session_id == session.id
     assert payload["nextSeq"] == 7
     assert payload["session"]["connectorStatus"] == "offline"
+    assert payload["session"]["canRename"] is False
     capabilities = {
         item["capabilityId"]: item
         for item in payload["capabilitySet"]["capabilities"]
     }
+    assert SESSION_RENAME not in capabilities
     assert capabilities[SESSION_SEND_MESSAGE]["available"] is False
     assert capabilities[SESSION_SEND_MESSAGE]["unavailableReason"] == "connector_offline"
 

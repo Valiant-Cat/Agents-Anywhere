@@ -13,6 +13,7 @@ SESSION_RECOVER: Final = "session.recover"
 SESSION_SEND_MESSAGE: Final = "session.send_message"
 SESSION_INTERRUPT: Final = "session.interrupt"
 SESSION_STEER: Final = "session.steer"
+SESSION_RENAME: Final = "session.rename"
 # Server-owned: messages sent while a turn runs wait in the session queue.
 SESSION_QUEUE: Final = "session.queue"
 SESSION_GOAL: Final = "session.goal"

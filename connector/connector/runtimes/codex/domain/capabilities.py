@@ -11,6 +11,7 @@ from connector.runtime_protocol import (
     CAPABILITY_SESSION_COMMANDS,
     CAPABILITY_SESSION_INTERACTION_APPROVAL,
     CAPABILITY_SESSION_INTERRUPT,
+    CAPABILITY_SESSION_RENAME,
     CAPABILITY_SESSION_SEND_MESSAGE,
     CAPABILITY_SESSION_STEER,
     RuntimeCapability,
@@ -108,6 +109,12 @@ def codex_session_capabilities(context: CodexCapabilityContext) -> RuntimeCapabi
                 capability_id=CAPABILITY_SESSION_STEER,
                 available=steer_available,
                 unavailable_reason=steer_unavailable_reason(context),
+            ),
+            session_capability(
+                context,
+                capability_id=CAPABILITY_SESSION_RENAME,
+                available=session_can_rename(context),
+                unavailable_reason=rename_unavailable_reason(context),
             ),
             session_capability(
                 context,
@@ -216,6 +223,18 @@ def session_can_send_message(context: CodexCapabilityContext) -> bool:
         and not context.has_active_turn
         and context.status in STARTABLE_TURN_STATUSES
     )
+
+
+def session_can_rename(context: CodexCapabilityContext) -> bool:
+    return context.client_available and context.external_session_id is not None
+
+
+def rename_unavailable_reason(context: CodexCapabilityContext) -> str | None:
+    if not context.client_available:
+        return client_unavailable_reason(context)
+    if context.external_session_id is None:
+        return "native_session_unbound"
+    return None
 
 
 def session_can_interrupt(context: CodexCapabilityContext) -> bool:

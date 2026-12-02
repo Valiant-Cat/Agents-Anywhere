@@ -49,7 +49,7 @@ export function SessionSidebarItem({
   onToggleArchive,
   onRename,
 }: {
-  item: { runtime: string; runtimeType?: string; id: string; connectorId: string; projectId?: string | null; cwd?: string | null; title?: string | null; status: string; unread: boolean; pinned: boolean; archived: boolean }
+  item: { runtime: string; runtimeType?: string; id: string; connectorId: string; projectId?: string | null; cwd?: string | null; title?: string | null; status: string; unread: boolean; pinned: boolean; archived: boolean; canRename?: boolean }
   /** Optional `device · agent` identity line for sessions shown outside projects. */
   meta?: string | null
   inset?: boolean
@@ -239,10 +239,12 @@ export function SessionSidebarItem({
             <FolderOpen className="size-4" />
             {t("actions.open")}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => setRenameOpen(true)}>
-            <Pencil className="size-4" />
-            {t("actions.rename")}
-          </ContextMenuItem>
+          {item.canRename ? (
+            <ContextMenuItem onSelect={() => setRenameOpen(true)}>
+              <Pencil className="size-4" />
+              {t("actions.rename")}
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem onSelect={onTogglePin}>
             {item.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
             {item.pinned ? t("actions.unpin") : t("actions.pin")}

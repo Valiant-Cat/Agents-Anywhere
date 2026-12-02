@@ -21,10 +21,9 @@ SESSION_CURSOR_VERSION = 1
 _SESSION_INVENTORY_UPDATE_CHUNK_SIZE = 4_000
 _SESSION_INVENTORY_MISSING_REASON = "not returned by complete inventory"
 
-# Title provenance. A title a user typed must survive every later connector sync,
-# because runtimes keep re-announcing the title of their own thread file.
+# 原生运行时标题始终是最终来源。平台发起的重命名会先写回原生端再设置此标记，
+# 因此后续 Connector 同步仍可覆盖 Agents Anywhere 中的标题。
 TITLE_SOURCE_CONNECTOR = "connector"
-TITLE_SOURCE_USER = "user"
 
 
 def _normalized_source_availability(value: Any) -> str:
@@ -517,11 +516,7 @@ class SessionRepositoryMixin:
                 values: dict[str, Any] = {}
                 if external_session_id is not None:
                     values["external_session_id"] = external_session_id
-                if (
-                    title is not None
-                    and current.title_source != TITLE_SOURCE_USER
-                    and current.title != title
-                ):
+                if title is not None and current.title != title:
                     values["title"] = title
                     values["title_source"] = TITLE_SOURCE_CONNECTOR
                 if cwd is not None or current.project_id is None:
@@ -1601,7 +1596,11 @@ class SessionRepositoryMixin:
             await conn.execute(
                 update(sessions_t)
                 .where(sessions_t.c.id == session_id)
-                .values(title=cleaned, title_source=TITLE_SOURCE_USER, updated_at=now)
+                .values(
+                    title=cleaned,
+                    title_source=TITLE_SOURCE_CONNECTOR,
+                    updated_at=now,
+                )
             )
         return await self.get_session(session_id, user_id=user_id)
 
@@ -1806,11 +1805,7 @@ class SessionRepositoryMixin:
             ).first()
             if row is None:
                 raise KeyError(session_id)
-            if (
-                title is not None
-                and row.title_source != TITLE_SOURCE_USER
-                and row.title != title
-            ):
+            if title is not None and row.title != title:
                 values["title"] = title
                 values["title_source"] = TITLE_SOURCE_CONNECTOR
             if cwd is not None or row.project_id is None:

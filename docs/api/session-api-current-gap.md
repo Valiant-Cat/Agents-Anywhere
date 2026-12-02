@@ -34,7 +34,7 @@ Current backend state:
 | Session create/start | `POST /api/v2/sessions/create-and-start` | exists | Keep. Verify selections flow through runtime-owned startup. |
 | Session bind | `POST /api/v2/sessions` | exists | Keep only as bind/import path during migration. Do not use for new user tasks. |
 | SessionMeta read | `GET /api/v2/sessions/{sessionId}/meta` | exists | Keep. Returns Server-owned metadata plus connector presence projection. |
-| SessionMeta update | `PATCH /api/v2/sessions/{sessionId}/meta` | exists | Keep. Updates only Server-owned display metadata. |
+| SessionMeta update | `PATCH /api/v2/sessions/{sessionId}/meta` | exists | 保留。`title` 必须具有可用的 `session.rename` 能力，先委托原生运行时更新；不支持时按失败关闭处理。 |
 | SessionMeta compatibility update | `PATCH /api/v2/sessions/{sessionId}` | removed | Use `/sessions/{sessionId}/meta`. |
 | Read sessions | `POST /api/v2/sessions/read` with direct id array | exists | Keep as target. |
 | Archive sessions | `POST /api/v2/sessions/archive` with direct id array | exists | Keep as target. |

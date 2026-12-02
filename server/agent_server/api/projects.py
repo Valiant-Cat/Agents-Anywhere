@@ -185,6 +185,8 @@ async def list_project_sessions(
             manager,
             runtime_state_cache,
             sessions,
+            capability_store=store,
+            user_id=user_id,
         ),
         hasMore=has_more,
         nextCursor=next_cursor,

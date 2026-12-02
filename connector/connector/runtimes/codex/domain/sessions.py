@@ -162,6 +162,12 @@ def _datetime_from_epoch(value: float) -> datetime | None:
 
 def thread_sync_marker(thread_ref: dict[str, Any]) -> str | None:
     marker: dict[str, Any] = {}
+    title = thread_title(thread_ref)
+    if title is not None:
+        marker["title"] = title
+    cwd = thread_cwd(thread_ref)
+    if cwd is not None:
+        marker["cwd"] = cwd
     for key in (
         "recencyAt",
         "recency_at",

@@ -39,7 +39,7 @@ IngestNotificationSender = Callable[[list[dict[str, Any]]], Awaitable[None]]
 SnapshotIngester = Callable[..., Awaitable[None]]
 PreferencesReader = Callable[[], dict[str, Any]]
 SyncStateFlusher = Callable[[], Awaitable[bool]]
-ACTIVE_SESSION_SYNC_SKIP_STATUSES: frozenset[RuntimeStatus] = frozenset(
+ACTIVE_SESSION_STATUSES: frozenset[RuntimeStatus] = frozenset(
     {"waiting", "pending", "running", "waiting_approval", "stopping"}
 )
 VALIDATION_ERROR_LOG_LIMIT = 5
@@ -346,13 +346,12 @@ class RuntimeSyncRunner:
         source_in_inventory: bool = False,
         recovering: bool = False,
     ) -> bool | None:
-        """Publish one discovered session and any required fresh timeline.
+        """发布一个已发现的会话及其需要刷新的时间线。
 
-        Side effects:
-        - upserts new or changed session meta to the platform
-        - when the runtime marks the session as changed, reads and pushes its
-          timeline snapshot, current state, and active notices
-        - publishes an active session's meta and state once per distinct update
+        副作用：
+        - 新建或更新后的会话元数据会上报到平台
+        - 运行时标记会话已变化时，读取并推送时间线快照、当前状态和活动通知
+        - 运行时没有增量时间线接口时，仍会发布活动会话的元数据和状态
         """
         if not session_requires_timeline_sync(session):
             if session_sync_changed(session) is False:
@@ -375,35 +374,9 @@ class RuntimeSyncRunner:
             session.session_id,
             session.external_session_id,
         )
-        active = state is not None and state.status in ACTIVE_SESSION_SYNC_SKIP_STATUSES
-        if active and not recovering:
-            active_update = (session, state)
-            if (
-                self._last_active_session_updates.get(session.session_id)
-                == active_update
-            ):
-                logger.debug(
-                    "existing session sync suppressed unchanged active session runtime={} session_id={} status={}",
-                    session.runtime,
-                    session.session_id,
-                    state.status,
-                )
-                return
-            await self._ingest_scanner_notifications(
-                [
-                    _session_meta_notification(session),
-                    _session_state_notification(state),
-                ]
-            )
-            self._last_active_session_updates[session.session_id] = active_update
-            logger.info(
-                "existing session sync deferred active session runtime={} session_id={} status={}",
-                session.runtime,
-                session.session_id,
-                state.status,
-            )
-            return
-        self._last_active_session_updates.pop(session.session_id, None)
+        active = state is not None and state.status in ACTIVE_SESSION_STATUSES
+        if not active:
+            self._last_active_session_updates.pop(session.session_id, None)
         backoff = self._timeline_backoffs.get(session.session_id)
         if backoff is not None and time.monotonic() < backoff.retry_at:
             logger.debug(
@@ -450,6 +423,35 @@ class RuntimeSyncRunner:
             session.session_id,
             session.external_session_id,
         )
+        if prepared is None and active and not recovering:
+            active_update = (session, state)
+            if self._last_active_session_updates.get(session.session_id) == active_update:
+                logger.debug(
+                    "existing session sync suppressed unchanged active session runtime={} session_id={} status={}",
+                    session.runtime,
+                    session.session_id,
+                    state.status if state is not None else None,
+                )
+                return None
+            await self._ingest_scanner_notifications(
+                [
+                    _session_meta_notification(session),
+                    *(
+                        [_session_state_notification(state)]
+                        if state is not None
+                        else []
+                    ),
+                ]
+            )
+            self._last_active_session_updates[session.session_id] = active_update
+            logger.info(
+                "existing session sync deferred active session without incremental timeline runtime={} session_id={} status={}",
+                session.runtime,
+                session.session_id,
+                state.status if state is not None else None,
+            )
+            return None
+        self._last_active_session_updates.pop(session.session_id, None)
         snapshot: RuntimeTimelineSnapshot | None = None
         if prepared is not None:
             read_elapsed_ms = (time.monotonic() - read_started_at) * 1000

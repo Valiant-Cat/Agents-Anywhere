@@ -7,6 +7,7 @@ export const CAPABILITY = {
   planning: "session.planning",
   planDocument: "session.plan_document",
   planReview: "session.plan_review",
+  rename: "session.rename",
   interrupt: "session.interrupt",
   steer: "session.steer",
   queue: "session.queue",

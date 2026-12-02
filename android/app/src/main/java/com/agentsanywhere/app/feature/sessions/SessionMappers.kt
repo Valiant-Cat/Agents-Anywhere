@@ -54,6 +54,7 @@ internal fun RemoteSession.toAgentSession(devicesById: Map<String, AgentDevice>)
         ),
         sortKey = sortAt ?: lastActivityAt ?: lastItemAt ?: "",
         updatedSeq = updatedSeq,
+        canRename = canRename,
         runtimeId = runtimeId,
         runtimeType = runtimeType,
         runtimeName = this.runtimeName,

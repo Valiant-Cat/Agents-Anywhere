@@ -12,6 +12,7 @@ import anyio
 import pytest
 from agent_server.api.sessions_terminal import _send_terminal_ws_error
 from agent_server.app import create_app
+from agent_server.core.capabilities import SESSION_RENAME
 from agent_server.core.models import SessionRuntimeState, TimelineItemIn
 from agent_server.core.protocol import protocol_selection_id
 from agent_server.infra.connector_rpc import (
@@ -2828,6 +2829,48 @@ def test_state_polling_and_timeline_item_upsert(tmp_path):
 def test_session_meta_endpoint_reads_and_patches_server_owned_metadata(tmp_path):
     client = make_client(tmp_path)
     connector_id, _, session_id, headers = create_connector_and_session(client)
+    requests: list[tuple[str, dict[str, Any]]] = []
+
+    class RenameRpc:
+        async def is_online(self, requested_connector_id: str) -> bool:
+            return requested_connector_id == connector_id
+
+        async def request(
+            self,
+            requested_connector_id: str,
+            method: str,
+            params: dict[str, Any],
+            *,
+            timeout: float,
+        ) -> dict[str, Any]:
+            _ = timeout
+            assert requested_connector_id == connector_id
+            requests.append((method, params))
+            if method == "session.capabilities":
+                return {
+                    "capabilitySet": {
+                        "revision": 1,
+                        "capabilities": [
+                            {
+                                "capabilityId": SESSION_RENAME,
+                                "scope": "session",
+                                "runtime": "codex",
+                                "sessionId": session_id,
+                                "supported": True,
+                                "available": True,
+                                "allowed": True,
+                            }
+                        ],
+                    }
+                }
+            if method == "session.agent.operate":
+                return {
+                    "operationId": params["operationId"],
+                    "phase": "completed",
+                }
+            raise AssertionError(method)
+
+    client.app.state.rpc = RenameRpc()
 
     initial = client.get(f"/sessions/{session_id}/meta", headers=headers)
     assert initial.status_code == 200, initial.text
@@ -2843,6 +2886,89 @@ def test_session_meta_endpoint_reads_and_patches_server_owned_metadata(tmp_path)
     assert patched.status_code == 200, patched.text
     assert patched.json()["session"]["title"] == "Renamed from meta"
     assert patched.json()["session"]["pinned"] is True
+    operation = next(params for method, params in requests if method == "session.agent.operate")
+    assert operation["operation"] == SESSION_RENAME
+    assert operation["externalSessionId"] == f"thr_{connector_id}_demo"
+    assert operation["values"] == {"title": "Renamed from meta"}
+
+
+def test_session_rename_fails_closed_when_connector_does_not_support_it(tmp_path):
+    client = make_client(tmp_path)
+    connector_id, _, session_id, headers = create_connector_and_session(client)
+
+    class RenameUnsupportedRpc:
+        async def is_online(self, requested_connector_id: str) -> bool:
+            return requested_connector_id == connector_id
+
+        async def request(
+            self,
+            requested_connector_id: str,
+            method: str,
+            params: dict[str, Any],
+            *,
+            timeout: float,
+        ) -> dict[str, Any]:
+            _ = requested_connector_id, method, params, timeout
+            return {"capabilitySet": {"revision": 1, "capabilities": []}}
+
+    client.app.state.rpc = RenameUnsupportedRpc()
+    before = client.get(f"/sessions/{session_id}/meta", headers=headers)
+    assert before.status_code == 200, before.text
+
+    patched = client.patch(
+        f"/sessions/{session_id}/meta",
+        headers=headers,
+        json={"title": "Must not diverge"},
+    )
+
+    assert patched.status_code == 422, patched.text
+    assert patched.json()["detail"]["code"] == "session_rename_unsupported"
+    after = client.get(f"/sessions/{session_id}/meta", headers=headers)
+    assert after.json()["session"]["title"] == before.json()["session"]["title"]
+
+
+def test_session_list_projects_connector_rename_capability(tmp_path):
+    client = make_client(tmp_path)
+    connector_id, _, session_id, headers = create_connector_and_session(client)
+
+    class OnlineRpc:
+        async def is_online(self, requested_connector_id: str) -> bool:
+            return requested_connector_id == connector_id
+
+    client.app.state.rpc = OnlineRpc()
+    asyncio.run(
+        client.app.state.store.update_protocol_capabilities(
+            connector_id,
+            {
+                "revision": 2,
+                "capabilities": [
+                    {
+                        "capabilityId": SESSION_RENAME,
+                        "scope": "session",
+                        "runtime": "codex",
+                        "sessionId": session_id,
+                    }
+                ],
+            },
+        )
+    )
+
+    listed = client.get("/sessions", headers=headers)
+    assert listed.status_code == 200, listed.text
+    session = next(item for item in listed.json()["sessions"] if item["id"] == session_id)
+    assert session["canRename"] is True
+
+    asyncio.run(
+        client.app.state.store.update_protocol_capabilities(
+            connector_id,
+            {"revision": 3, "capabilities": []},
+        )
+    )
+    unsupported = client.get("/sessions", headers=headers)
+    session = next(
+        item for item in unsupported.json()["sessions"] if item["id"] == session_id
+    )
+    assert session["canRename"] is False
 
 
 def test_session_timeline_endpoint_reads_durable_timeline_only(tmp_path):

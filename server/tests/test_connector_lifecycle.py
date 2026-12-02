@@ -4,10 +4,51 @@ import asyncio
 
 import pytest
 from conftest import ApiV2TestClient
+from sqlalchemy import text
 from starlette.websockets import WebSocketDisconnect
 from test_backend_mvp import create_connector_and_session, make_client
 
 from agent_server.app import create_app
+from agent_server.core.capabilities import SESSION_RENAME
+
+
+def _enable_session_rename(client, connector_id: str, session_id: str) -> None:
+    class RenameCapableRpc:
+        async def is_online(self, requested_connector_id: str) -> bool:
+            return requested_connector_id == connector_id
+
+        async def request(
+            self,
+            requested_connector_id: str,
+            method: str,
+            params: dict,
+            *,
+            timeout: float,
+        ):
+            _ = timeout
+            assert requested_connector_id == connector_id
+            if method == "session.capabilities":
+                return {
+                    "capabilitySet": {
+                        "revision": 1,
+                        "capabilities": [
+                            {
+                                "capabilityId": SESSION_RENAME,
+                                "scope": "session",
+                                "runtime": "codex",
+                                "sessionId": session_id,
+                            }
+                        ],
+                    }
+                }
+            if method == "session.agent.operate":
+                return {
+                    "operationId": params["operationId"],
+                    "phase": "completed",
+                }
+            raise AssertionError(method)
+
+    client.app.state.rpc = RenameCapableRpc()
 
 
 def test_revocation_invalidates_previously_issued_access_token(tmp_path):
@@ -344,9 +385,10 @@ def _ingest_runtime_title(client, token, session_id, title):
     )
 
 
-def test_manual_rename_survives_connector_title_sync(tmp_path):
+def test_connector_title_sync_wins_after_rename(tmp_path):
     client = make_client(tmp_path)
-    _, token, session_id, headers = create_connector_and_session(client)
+    connector_id, token, session_id, headers = create_connector_and_session(client)
+    _enable_session_rename(client, connector_id, session_id)
 
     renamed = client.patch(
         f"/sessions/{session_id}/meta",
@@ -358,9 +400,8 @@ def test_manual_rename_survives_connector_title_sync(tmp_path):
 
     response = _ingest_runtime_title(client, token, session_id, "thread title")
     assert response.status_code == 200, response.text
-    assert asyncio.run(client.app.state.store.get_session(session_id)).title == (
-        "renamed by hand"
-    )
+    saved = asyncio.run(client.app.state.store.get_session(session_id))
+    assert saved.title == "thread title"
 
 
 def test_connector_title_still_applies_without_manual_rename(tmp_path):
@@ -374,9 +415,32 @@ def test_connector_title_still_applies_without_manual_rename(tmp_path):
     )
 
 
-def test_connector_resync_upsert_keeps_manual_title(tmp_path):
+def test_connector_title_replaces_legacy_user_title_source(tmp_path):
+    client = make_client(tmp_path)
+    _, token, session_id, _ = create_connector_and_session(client)
+
+    async def mark_legacy_title():
+        async with client.app.state.store._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE sessions SET title = :title, title_source = 'user' "
+                    "WHERE id = :session_id"
+                ),
+                {"title": "legacy local title", "session_id": session_id},
+            )
+
+    asyncio.run(mark_legacy_title())
+    response = _ingest_runtime_title(client, token, session_id, "native title")
+    assert response.status_code == 200, response.text
+    assert asyncio.run(client.app.state.store.get_session(session_id)).title == (
+        "native title"
+    )
+
+
+def test_connector_resync_upsert_replaces_renamed_title(tmp_path):
     client = make_client(tmp_path)
     connector_id, _, session_id, headers = create_connector_and_session(client)
+    _enable_session_rename(client, connector_id, session_id)
 
     renamed = client.patch(
         f"/sessions/{session_id}/meta",
@@ -395,12 +459,13 @@ def test_connector_resync_upsert_keeps_manual_title(tmp_path):
             title="thread title",
         )
 
-    assert asyncio.run(run()).title == "renamed by hand"
+    assert asyncio.run(run()).title == "thread title"
 
 
-def test_manual_title_survives_archive_restore_and_application_restart(tmp_path):
+def test_connector_title_applies_after_rename_archive_restore_and_restart(tmp_path):
     client = make_client(tmp_path)
-    _, _, session_id, headers = create_connector_and_session(client)
+    connector_id, _, session_id, headers = create_connector_and_session(client)
+    _enable_session_rename(client, connector_id, session_id)
     renamed = client.patch(
         f"/sessions/{session_id}/meta",
         headers=headers,
@@ -425,12 +490,13 @@ def test_manual_title_survives_archive_restore_and_application_restart(tmp_path)
             title="connector title after restart",
         )
     )
-    assert snapshot.title == "user-owned title"
+    assert snapshot.title == "connector title after restart"
 
 
-def test_connector_rescan_alias_keeps_manual_title(tmp_path):
+def test_connector_rescan_alias_replaces_renamed_title(tmp_path):
     client = make_client(tmp_path)
     connector_id, _, session_id, headers = create_connector_and_session(client)
+    _enable_session_rename(client, connector_id, session_id)
     renamed = client.patch(
         f"/sessions/{session_id}/meta",
         headers=headers,
@@ -451,18 +517,19 @@ def test_connector_rescan_alias_keeps_manual_title(tmp_path):
 
     session = asyncio.run(rescan())
     assert session.id == session_id
-    assert session.title == "user-owned title"
+    assert session.title == "title from rescanned inventory"
 
 
-def test_explicit_same_title_rename_claims_title_ownership(tmp_path):
+def test_rename_does_not_lock_connector_title_ownership(tmp_path):
     client = make_client(tmp_path)
-    _, token, session_id, headers = create_connector_and_session(client)
+    connector_id, token, session_id, headers = create_connector_and_session(client)
     blank = client.patch(
         f"/sessions/{session_id}/meta",
         headers=headers,
         json={"title": "  "},
     )
     assert blank.status_code == 422, blank.text
+    _enable_session_rename(client, connector_id, session_id)
     renamed = client.patch(
         f"/sessions/{session_id}/meta",
         headers=headers,
@@ -471,4 +538,7 @@ def test_explicit_same_title_rename_claims_title_ownership(tmp_path):
     assert renamed.status_code == 200, renamed.text
     synced = _ingest_runtime_title(client, token, session_id, "runtime changed")
     assert synced.status_code == 200, synced.text
-    assert asyncio.run(client.app.state.store.get_session(session_id)).title == "Demo"
+    assert (
+        asyncio.run(client.app.state.store.get_session(session_id)).title
+        == "runtime changed"
+    )

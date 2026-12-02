@@ -12,6 +12,10 @@ from typing import Any, Literal, Self
 
 import httpx
 import pytest
+from pydantic import BaseModel, ValidationError
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
+
 from connector.core.config import ConnectorConfig
 from connector.local.terminal import TerminalBackend
 from connector.runtime_protocol import (
@@ -83,9 +87,6 @@ from connector.server.runtime_sync import (
     _timeline_sync_notification,
     validation_error_summary,
 )
-from pydantic import BaseModel, ValidationError
-from websockets.exceptions import ConnectionClosedError
-from websockets.frames import Close
 
 
 def test_runtime_sync_validation_error_summary_is_bounded() -> None:
@@ -1273,8 +1274,14 @@ def test_runtime_sync_uses_runtime_timeline_hook_when_available() -> None:
     asyncio.run(_exercise_runtime_sync_uses_runtime_timeline_hook_when_available())
 
 
-def test_runtime_sync_skips_active_session_timeline_reads() -> None:
-    asyncio.run(_exercise_runtime_sync_skips_active_session_timeline_reads())
+def test_runtime_sync_reads_active_session_timeline_incrementally() -> None:
+    asyncio.run(_exercise_runtime_sync_reads_active_session_timeline_incrementally())
+
+
+def test_runtime_sync_skips_active_session_without_incremental_timeline() -> None:
+    asyncio.run(
+        _exercise_runtime_sync_skips_active_session_without_incremental_timeline()
+    )
 
 
 def test_runtime_sync_continues_after_single_session_ingest_failure() -> None:
@@ -1697,7 +1704,169 @@ async def _exercise_runtime_sync_uses_runtime_timeline_hook_when_available() -> 
     ]
 
 
-async def _exercise_runtime_sync_skips_active_session_timeline_reads() -> None:
+async def _exercise_runtime_sync_reads_active_session_timeline_incrementally() -> None:
+    class ActiveRuntime(FakeAgentRuntime):
+        def __init__(self) -> None:
+            super().__init__()
+            self.discovery_count = 0
+
+        async def list_sessions(
+            self,
+            limit: int = 100,
+            cursor: str | None = None,
+            force: bool = False,
+        ) -> tuple[SessionMeta, ...]:
+            self.calls.append(
+                (
+                    "session.discover",
+                    {"limit": limit, "cursor": cursor, "force": force},
+                )
+            )
+            self.discovery_count += 1
+            changed = self.discovery_count == 1
+            return (
+                SessionMeta(
+                    session_id="sess_running",
+                    external_session_id="thr_running",
+                    runtime=self.runtime_id,
+                    title="Running",
+                    metadata={
+                        "sync": {
+                            "changed": changed,
+                            "requires_timeline_sync": changed,
+                        }
+                    },
+                ),
+            )
+
+        async def get_session_state(
+            self,
+            session_id: str,
+            external_session_id: str | None = None,
+        ) -> SessionState:
+            self.calls.append(
+                (
+                    "session.state",
+                    {
+                        "sessionId": session_id,
+                        "externalSessionId": external_session_id,
+                    },
+                )
+            )
+            return SessionState(
+                session_id=session_id,
+                external_session_id=external_session_id,
+                runtime=self.runtime_id,
+                status="running",
+            )
+
+        async def prepare_session_timeline_sync(
+            self,
+            session_id: str,
+            external_session_id: str | None = None,
+        ) -> PreparedSessionTimelineSync:
+            self.calls.append(
+                (
+                    "session.prepareTimeline",
+                    {
+                        "sessionId": session_id,
+                        "externalSessionId": external_session_id,
+                    },
+                )
+            )
+
+            async def commit() -> None:
+                self.calls.append(("session.commitTimeline", {"sessionId": session_id}))
+
+            return PreparedSessionTimelineSync(
+                snapshot=RuntimeTimelineSnapshot(
+                    session_id=session_id,
+                    external_session_id=external_session_id,
+                    runtime=self.runtime_id,
+                    items=(
+                        RuntimeTimelineItem(
+                            id="item_live",
+                            session_id=session_id,
+                            type="message",
+                            status="running",
+                            order_seq=1,
+                            content_hash="sha256:live",
+                            role="assistant",
+                            content={"text": "live", "format": "markdown"},
+                            source={"runtime": self.runtime_id, "item": "live"},
+                        ),
+                    ),
+                ),
+                commit=commit,
+            )
+
+    runtime = ActiveRuntime()
+    host = RecordingRuntimeHost()
+    ingested_batches: list[list[dict[str, Any]]] = []
+
+    async def ingest_notifications(notifications: list[dict[str, Any]]) -> None:
+        ingested_batches.append(list(notifications))
+        for notification in notifications:
+            params = notification["params"]
+            session_id = params.get("sessionId")
+            if notification["method"] == "session.meta.upsert":
+                host.events.append(("meta", session_id))
+            elif notification["method"] == "timeline.sync":
+                host.events.append(("timeline", session_id))
+            elif notification["method"] == "session.state.updated":
+                host.events.append(("state", session_id))
+
+    runner = RuntimeSyncRunner(
+        config=ConnectorConfig(
+            server_url="http://127.0.0.1:8000",
+            connector_id="conn_1",
+            connector_token="token",
+        ),
+        supervisor=FakeRuntimeSupervisor(runtime),  # type: ignore[arg-type]
+        host=host,
+        preferences_reader=dict,
+        send_notification=unused_notification_sender,
+        ingest_notifications=ingest_notifications,
+    )
+
+    await runner.sync_existing_once()
+    await runner.sync_existing_once()
+
+    assert host.events == [
+        ("model_catalog", "codex"),
+        ("permission_catalog", "codex"),
+        ("meta", "sess_running"),
+        ("timeline", "sess_running"),
+        ("state", "sess_running"),
+        ("model_catalog", "codex"),
+        ("permission_catalog", "codex"),
+    ]
+    assert [call[0] for call in runtime.calls] == [
+        "runtime.modelCatalog",
+        "runtime.permissionCatalog",
+        "session.discover",
+        "session.state",
+        "session.prepareTimeline",
+        "session.notices",
+        "session.commitTimeline",
+        "runtime.modelCatalog",
+        "runtime.permissionCatalog",
+        "session.discover",
+    ]
+    assert [notification["method"] for notification in ingested_batches[0]] == [
+        "session.meta.upsert",
+        "timeline.sync",
+        "session.state.updated",
+        "notice.upsert",
+    ]
+    timeline = ingested_batches[0][1]["params"]
+    assert [item["content"]["text"] for item in timeline["items"]] == ["live"]
+    assert len(ingested_batches) == 1
+
+
+async def _exercise_runtime_sync_skips_active_session_without_incremental_timeline() -> (
+    None
+):
     class ActiveRuntime(FakeAgentRuntime):
         async def list_sessions(
             self,
@@ -1717,7 +1886,12 @@ async def _exercise_runtime_sync_skips_active_session_timeline_reads() -> None:
                     external_session_id="thr_running",
                     runtime=self.runtime_id,
                     title="Running",
-                    metadata={"sync": {"requires_timeline_sync": True}},
+                    metadata={
+                        "sync": {
+                            "changed": True,
+                            "requires_timeline_sync": True,
+                        }
+                    },
                 ),
             )
 

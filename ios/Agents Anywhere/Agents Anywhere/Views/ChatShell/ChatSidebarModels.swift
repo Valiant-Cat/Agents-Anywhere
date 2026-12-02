@@ -24,6 +24,7 @@ struct ChatSidebarSession: Identifiable, Equatable {
     let unread: Bool
     let archived: Bool
     let pinned: Bool
+    let canRename: Bool
     let presentation: SessionSidebarPresentation
 
     init(session: V2SessionMeta) {
@@ -38,6 +39,7 @@ struct ChatSidebarSession: Identifiable, Equatable {
         unread = session.unread
         archived = session.archived
         pinned = session.pinned
+        canRename = session.canRename == true
         presentation = SessionSidebarPresentation(session)
     }
 }
