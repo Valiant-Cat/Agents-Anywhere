@@ -37,6 +37,12 @@ class ReleaseConfigTest(unittest.TestCase):
         ios = (root / ".github/workflows/ios-testflight.yml").read_text()
         self.assertIn("ref: ${{ inputs.commit || github.sha }}", ios)
         self.assertIn("github.run_attempt", ios)
+        self.assertIn("branches:\n      - self-hosted-2.2.0", ios)
+        self.assertIn(
+            "github.event_name == 'push' && github.ref == 'refs/heads/self-hosted-2.2.0'",
+            ios,
+        )
+        self.assertIn('scripts/release-config.py "v${VERSION}" --github-env', ios)
         self.assertIn(
             "inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/ios-testflight-v')",
             ios,

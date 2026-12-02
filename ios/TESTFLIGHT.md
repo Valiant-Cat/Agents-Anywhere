@@ -33,18 +33,17 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 ## 执行
 
 1. 审查、验证并推送本次发布源码，确认远程提交；不从脏工作区发布。
-2. 对对应远程分支手动运行 `iOS TestFlight`，首次保持 `upload=false`。
-3. 编译与 Swift 测试通过后，完成签名材料配置，再运行 `upload=true`。
+2. 向 `self-hosted-2.2.0` 推送包含 `ios/**` 或工作流本身的提交时，CI 会自动编译、运行 Swift 测试、签名并上传 TestFlight，不需要手动运行工作流。
+3. 自动上传使用 `server/pyproject.toml` 当前产品版本；构建号使用工作流运行序号和重跑序号，保证每次上传唯一。
 4. 检查 App Store Connect 构建处理结果。安装包已声明不使用非豁免加密；
    处理完成后核验外测状态，不用重复填写出口合规。
 5. 配置外部测试组、提交必要审核，获得自己的公开邀请链接。
 6. 将链接填入 Web 的 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL` 并重新构建发布 Web。
 
-普通分支 push 和 `v*` 版本标签不会触发本工作流。专用标签 `ios-check-*`
-只编译，`ios-testflight-*` 会签名上传。只有 `ios-testflight-v<产品版本>`
-会同时从对应分支提交注入产品版本和系统版本，例如
-`ios-testflight-v2.2.0.5` 使用 `2.2.10005`；其他 `ios-testflight-*`
-标签仍用于未注入新版本的手动上传。
+其他分支 push 和 `v*` 版本标签不会触发本工作流。需要只编译时，可手动运行
+并保持 `upload=false`，或推送 `ios-check-*` 标签。`ios-testflight-*`
+标签仍会签名上传；其中 `ios-testflight-v<产品版本>` 会从标签名注入指定产品版本和系统版本，
+例如 `ios-testflight-v2.2.0.5` 使用 `2.2.10005`。
 构建号使用工作流运行编号，
 相同构建已上传后需要发起新运行而不是重跑同一次运行。同一产品版本需要替换构建时，
 在手动运行中填写 `release_tag`（例如 `v2.2.0.5`）并设置 `upload=true`。

@@ -13,6 +13,11 @@ on:
         type: boolean
         default: false
   push:
+    branches:
+      - self-hosted-2.2.0
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-testflight.yml'
     tags:
       - 'ios-check-*'
       - 'ios-testflight-*'
@@ -44,12 +49,12 @@ jobs:
       IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
       IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
       IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-      IOS_UPLOAD: ${{ inputs.upload == true || startsWith(github.ref, 'refs/tags/ios-testflight-') }}
+      IOS_UPLOAD: ${{ inputs.upload == true || startsWith(github.ref, 'refs/tags/ios-testflight-') || (github.event_name == 'push' && github.ref == 'refs/heads/self-hosted-2.2.0') }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit || github.sha }}
-      - name: 注入统一发布版本
+      - name: 注入指定发布版本
         if: inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/ios-testflight-v')
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -57,6 +62,11 @@ jobs:
         run: |
           RELEASE_TAG="${INPUT_RELEASE_TAG:-${REF_NAME#ios-testflight-}}"
           python3 scripts/release-config.py "$RELEASE_TAG" --github-env
+      - name: 注入当前分支产品版本
+        if: env.IOS_UPLOAD == 'true' && inputs.release_tag == '' && !startsWith(github.ref, 'refs/tags/ios-testflight-v')
+        run: |
+          VERSION=$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("server/pyproject.toml").read_text())["project"]["version"])')
+          python3 scripts/release-config.py "v${VERSION}" --github-env
       - name: 记录工具链与源码
         run: |
           git rev-parse HEAD
