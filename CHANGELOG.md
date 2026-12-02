@@ -4,6 +4,10 @@
 
 ## 未发布
 
+## 2.2.0.8（2026-12-02）
+
+[自部署发布说明](docs/releases/2.2.0.8.md)
+
 ### iOS
 
 - 底部输入区进一步收窄两侧留白，让消息输入框在手机上更宽。（[777f97bb](https://github.com/Valiant-Cat/Agents-Anywhere/commit/777f97bb)）

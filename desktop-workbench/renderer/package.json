@@ -1,7 +1,7 @@
 {
   "name": "agents-anywhere-desktop-renderer",
   "private": true,
-  "version": "2.2.10007",
+  "version": "2.2.10008",
   "packageManager": "yarn@4.6.0",
   "type": "module",
   "scripts": {
