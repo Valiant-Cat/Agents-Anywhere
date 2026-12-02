@@ -9,6 +9,12 @@
 - 底部输入区进一步收窄两侧留白，让消息输入框在手机上更宽。（[777f97bb](https://github.com/Valiant-Cat/Agents-Anywhere/commit/777f97bb)）
 - 会话底部固定显示「接管」开关，接管开启和关闭状态都可以直接切换。（[777f97bb](https://github.com/Valiant-Cat/Agents-Anywhere/commit/777f97bb)）
 
+### Codex 与 Claude
+
+- 修复 Codex 运行中执行工具或产生中间回复时，Agents Anywhere 时间线要等到任务结束或重连后才显示的问题。（[727d87a9](https://github.com/Valiant-Cat/Agents-Anywhere/commit/727d87a9)）
+- 修复 Codex 自动生成或修改会话名称后，Agents Anywhere 仍显示旧名称的问题。（[727d87a9](https://github.com/Valiant-Cat/Agents-Anywhere/commit/727d87a9)）
+- 修复在 Agents Anywhere 中重命名 Codex 会话后标题与 Codex 不一致的问题；Connector 不支持重命名时不再显示可用的重命名入口。（[727d87a9](https://github.com/Valiant-Cat/Agents-Anywhere/commit/727d87a9)）
+
 ## 2.2.0.7（2026-12-02）
 
 [自部署发布说明](docs/releases/2.2.0.7.md)
