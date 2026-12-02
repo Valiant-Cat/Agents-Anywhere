@@ -4,6 +4,10 @@
 
 ## 未发布
 
+## 2.2.0.7（2026-12-02）
+
+[自部署发布说明](docs/releases/2.2.0.7.md)
+
 ### Desktop
 
 - 修复从网页授权后一直停留在「正在打开 Agents Anywhere Desktop」，现在会明确提示返回桌面端完成登录。（[2d98473f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2d98473f)）

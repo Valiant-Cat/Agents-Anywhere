@@ -1,7 +1,7 @@
 {
   "name": "agents-anywhere-web-next",
   "private": true,
-  "version": "2.2.10006",
+  "version": "2.2.10007",
   "packageManager": "yarn@4.6.0",
   "type": "module",
   "scripts": {
