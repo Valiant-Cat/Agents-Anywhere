@@ -25,6 +25,7 @@ struct SessionChatView: View, Equatable {
     @State private var takeoverBusy = false
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var bodyLineHeight: CGFloat = 22
+    @ScaledMetric(relativeTo: .footnote) private var takeoverPillHeight: CGFloat = 32
 
     init(session: V2SessionModel, services: V2ClientServices, deviceName: String?,
          onMenu: @escaping () -> Void) {
@@ -88,8 +89,6 @@ struct SessionChatView: View, Equatable {
                         }
                         SessionGoalPanel(chat:model)
                         SessionMessageQueuePanel(chat: model)
-                        takeoverControl
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         ChatComposerDock(draft: session.composer, settings: model.settings,
                             maximumEditorHeight: min(160, max(72, geometry.size.height * 0.30)), controls: controls,
                             canSend: session.canSend || session.queueMode || ((model.goalMode || session.composer.text.hasPrefix("/goal")) && session.runtime.allows("session.goal")) || (V2PlanningCommand.parse(session.composer.text) != nil && session.runtime.allows("session.planning")), canAttach: model.canAttach,
@@ -101,6 +100,7 @@ struct SessionChatView: View, Equatable {
                                 : String(localized: "询问 Agents"),
                             isLoadingSettings: model.isLoadingSettings,
                             settingsError: model.settingsError, sessionChat: model,
+                            takeoverBusy: takeoverBusy, onTakeoverChange: { pendingTakeover = $0 },
                             onSend: model.send, onStop: model.interrupt, onLoadSettings: model.loadSettings,
                             onApplySettings: model.applySettings, applyError: { model.settingsError },
                             onDraftChange: { model.repository.draftDidChange(sessionID: model.session.id) },
@@ -123,6 +123,9 @@ struct SessionChatView: View, Equatable {
                     VStack(alignment: .leading, spacing: 4) {
                         // Metadata can arrive after history. Transient controls
                         // float below the header instead of resizing its inset.
+                        if requiresTakeover {
+                            takeoverPill.frame(maxWidth: .infinity, alignment: .center)
+                        }
                         ChatErrorToasts(store: toasts, isRetrying: session.isLoading, onRetry: { _ in await session.refresh() })
                         if let success = model.commandSuccess {
                             CommandSuccessToast(feedback: success) { model.commandSuccess = nil }
@@ -195,6 +198,11 @@ struct SessionChatView: View, Equatable {
                 }
             }
         }
+        .environment(\.chatWorkspaceImageSource, session.metadata.map { meta in
+            ChatWorkspaceImageSource(sessionID: session.id, connectorID: meta.connectorId,
+                root: meta.cwd ?? ".", canRead: session.isValid && session.network.availability != .offline
+                    && meta.connectorStatus == .online, service: fileService)
+        })
         .environment(\.openURL, OpenURLAction { url in
             if let reference = SessionFileReference.reference(from: url) {
                 if session.isValid { sheet = .preview(reference) }
@@ -280,35 +288,18 @@ struct SessionChatView: View, Equatable {
         .transition(.identity)
     }
 
-    private var takeoverControl: some View {
-        HStack(spacing: 8) {
-            Label(String(localized: "接管"), appSymbol: "hand.raised")
+    private var takeoverPill: some View {
+        Button { pendingTakeover = true } label: {
+            Label(String(localized: "接管会话以继续交互"), appSymbol: "hand.raised")
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-            if takeoverBusy {
-                ProgressView()
-                    .controlSize(.mini)
-            }
-            Toggle("", isOn: Binding(
-                get: { session.metadata?.takeover == true },
-                set: { pendingTakeover = $0 }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .tint(AppTheme.primaryControlBackground(colorScheme))
-            .disabled(takeoverBusy || !model.canChangeTakeover)
-            .accessibilityLabel(String(localized: "接管会话"))
-            .accessibilityValue(session.metadata?.takeover == true ? String(localized: "已开启") : String(localized: "已关闭"))
-            .accessibilityHint(String(localized: "开启后可从 Agents Anywhere 继续操作此会话。"))
-            .accessibilityIdentifier("chat.session.takeover")
+                .foregroundStyle(AppTheme.primaryText(colorScheme))
+                .padding(.horizontal, 14).frame(minHeight: takeoverPillHeight)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .frame(minHeight: 38)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
-        .padding(.bottom, 4)
-        .opacity(model.canChangeTakeover || takeoverBusy ? 1 : 0.55)
+        .buttonStyle(.plain).disabled(takeoverBusy || !model.canChangeTakeover)
+        .accessibilityIdentifier("chat.session.takeover")
+        .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
     private func setTakeover(_ enabled: Bool) async {

@@ -764,6 +764,9 @@ keyboard layout and real mobile-network behavior still need manual validation:
     composer thumbnails, the bubble's left spinner and unchanged preview/text
     geometry after echoes. Read a device-path image online, then reopen it offline
     from cache. Verify the previous completed reply's Copy/Share stays available.
+    回复中的 Markdown 本机图片应在消息内自动显示预览，点击可全屏缩放，长按可打开文件预览。
+    设备或网络离线时保留当前已加载图片；未加载图片显示重试，恢复在线后重新读取。
+    检查相对路径、中文文件名、Windows 绝对路径、权限拒绝、损坏图片与取消加载。
 15. Open Files from the session's top-right folder button and from a device's
     workspace. Both should open the same medium sheet, show the device name as
     the navigation title and keep the current full path above the list. Enter

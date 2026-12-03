@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Repositions the same three subviews, preserving the editor and its IME state.
+/// 保持编辑器身份不变，仅重新排列左侧操作栏、编辑器与右侧按钮。
 struct ComposerLayout: Layout {
     let expanded: Bool
     let maximumEditorHeight: CGFloat
@@ -18,7 +18,11 @@ struct ComposerLayout: Layout {
         let button = controls.touchTarget
         let inset = expanded ? controls.expandedBottomInset : controls.collapsedInset
         let buttonY = expanded ? bounds.maxY - inset - button : bounds.midY - button / 2
-        subviews[0].place(at: CGPoint(x: bounds.minX + inset, y: buttonY), proposal: .init(width: button, height: button))
+        let trailingWidth = button * (subviews.count > 3 ? 2 : 1)
+        let leadingWidth = expanded
+            ? min(subviews[0].sizeThatFits(.unspecified).width, max(button, bounds.width - inset * 2 - trailingWidth - 8))
+            : button
+        subviews[0].place(at: CGPoint(x: bounds.minX + inset, y: buttonY), proposal: .init(width: leadingWidth, height: button))
         subviews[2].place(at: CGPoint(x: bounds.maxX - inset - button, y: buttonY), proposal: .init(width: button, height: button))
         // An optional fourth control (the command menu) sits just left of send.
         if subviews.count > 3 {

@@ -13,6 +13,9 @@ struct ChatComposer: View {
     let onSend: () -> Void
     let onStop: () -> Void
     let onOptions: () -> Void
+    var takeoverEnabled: Bool?
+    var canChangeTakeover = false
+    var onTakeoverChange: (Bool) -> Void = { _ in }
     /// Shown beside send when the session's runtime offers slash commands.
     var showsCommands = false
     var commandsActive = false
@@ -35,14 +38,37 @@ struct ChatComposer: View {
             VStack(spacing: 0) {
                 if !draft.attachments.isEmpty { attachmentTray }
                 ComposerLayout(expanded: draft.isExpanded, maximumEditorHeight: maximumEditorHeight, controls: controls) {
-                    Button(action: onOptions) {
-                        AppSymbol("plus", size: 24)
-                            .frame(width: controls.touchTarget, height: controls.touchTarget)
-                            .contentShape(Circle())
+                    HStack(spacing: 8) {
+                        Button(action: onOptions) {
+                            AppSymbol("plus", size: 24)
+                                .frame(width: controls.touchTarget, height: controls.touchTarget)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "附件与对话选项"))
+                        .accessibilityIdentifier("chat.composer.options")
+
+                        if draft.isExpanded, let takeoverEnabled {
+                            HStack(spacing: 5) {
+                                Toggle("", isOn: Binding(
+                                    get: { takeoverEnabled },
+                                    set: onTakeoverChange
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .tint(AppTheme.primaryControlBackground(colorScheme))
+                                .accessibilityLabel(String(localized: "接管会话"))
+                                .accessibilityIdentifier("chat.composer.takeover")
+                                Text(String(localized: "接管"))
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                    .accessibilityHidden(true)
+                            }
+                            .disabled(!canChangeTakeover)
+                            .frame(minHeight: controls.touchTarget)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "附件与对话选项"))
-                    .accessibilityIdentifier("chat.composer.options")
 
                     ZStack(alignment: .topLeading) {
                         if draft.text.isEmpty {

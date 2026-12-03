@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Both the composer switch and the options sheet explain the same takeover action.
+/// 顶部提示、输入框开关与选项面板共用同一接管确认说明。
 struct SessionTakeoverConfirmation: ViewModifier {
     @Binding var pending: Bool?
     /// DSH syncs with Agents Anywhere in real time, so the restart-to-sync caveats do not apply.

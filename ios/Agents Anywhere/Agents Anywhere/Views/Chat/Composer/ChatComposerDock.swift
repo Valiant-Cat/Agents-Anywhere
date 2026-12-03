@@ -20,6 +20,8 @@ struct ChatComposerDock: View {
     var isLoadingSettings = false
     var settingsError: String?
     var sessionChat: SessionChatModel?
+    var takeoverBusy = false
+    var onTakeoverChange: (Bool) -> Void = { _ in }
     let onSend: (String) async -> Void
     var onStop: () async -> Void = {}
     var onLoadSettings: () async -> Void = {}
@@ -53,6 +55,9 @@ struct ChatComposerDock: View {
                 maximumEditorHeight: maximumEditorHeight, controls: controls,
                 onSend: send, onStop: { Task { await onStop() } },
                 onOptions: { showsOptions = true },
+                takeoverEnabled: sessionChat?.session.metadata?.takeover,
+                canChangeTakeover: sessionChat?.canChangeTakeover == true && !takeoverBusy,
+                onTakeoverChange: onTakeoverChange,
                 showsCommands: sessionChat?.offersCommands == true, commandsActive: commandMenu.forced,
                 onCommands: { commandMenu.forced.toggle() },
                 onDraftChange: onDraftChange,

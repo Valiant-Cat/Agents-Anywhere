@@ -74,4 +74,48 @@ import Testing
             await #expect(throws: HTTPError.self) { _ = try await http.download(URL(string: value)!) }
         }
     }
+
+    @Test(arguments: ["/work/screenshots/图片.png", "images/screenshot.png", #"D:\work\screenshot.png"#])
+    func markdownImagesUseAuthenticatedConnectorDownloads(path: String) async throws {
+        let link = try #require(SessionFileReference.link(path))
+        let resolved = try #require(SessionFileReference.path(from: link))
+        let bytes = Data([137, 80, 78, 71])
+        let source = try sourceFile(bytes)
+        let http = TestHTTPTransport()
+        http.respond = { call in
+            #expect(call.method == .post && call.path == "/connectors/device/fs/read")
+            #expect(call.body?["path"] == .string(path))
+            #expect(call.query.first(where: { $0.name == "root" })?.value
+                == (path.hasPrefix("D:") ? "D:\\" : "/work"))
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "result": [
+                "name": "screenshot.png", "size": bytes.count,
+                "downloadUrl": "/api/v2/connectors/device/fs/transfers/image?token=scoped-token"
+            ]])
+        }
+        http.onDownload = { url in
+            #expect(url.path == "/api/v2/connectors/device/fs/transfers/image")
+            return source
+        }
+        let service = V2WorkspaceFilesService(connectorAPI: V2ConnectorAPI(transport: http),
+            serverURL: URL(string: "https://example.test")!)
+        let file = try await service.download(connectorId: "device", root: "/work",
+            entry: V2WorkspaceEntry(name: "screenshot.png", path: resolved, type: "file", size: nil, modifiedAt: nil))
+        #expect(try Data(contentsOf: file.url) == bytes)
+        #expect(http.calls.count == 1)
+    }
+
+    @Test func rejectedImageReadDoesNotStartADownload() async {
+        let http = TestHTTPTransport()
+        http.respond = { _ in throw URLError(.noPermissionsToReadFile) }
+        var downloaded = false
+        http.onDownload = { _ in downloaded = true; throw URLError(.unknown) }
+        let service = V2WorkspaceFilesService(connectorAPI: V2ConnectorAPI(transport: http),
+            serverURL: URL(string: "https://example.test")!)
+        await #expect(throws: URLError.self) {
+            _ = try await service.download(connectorId: "device", root: "/work",
+                entry: V2WorkspaceEntry(name: "private.png", path: "/private.png",
+                    type: "file", size: nil, modifiedAt: nil))
+        }
+        #expect(!downloaded)
+    }
 }
