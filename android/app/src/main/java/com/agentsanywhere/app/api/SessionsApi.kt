@@ -1076,6 +1076,7 @@ class SessionsApi(
                 ?.optJSONObject("queue")?.toSessionQueueState(),
             resultOk = result?.takeIf { it.has("ok") }?.optBoolean("ok"),
             resultMessage = result?.optNullableString("message"),
+            resultCode = result?.optNullableString("code"),
         )
     }
 

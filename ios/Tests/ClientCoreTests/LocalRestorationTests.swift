@@ -98,6 +98,29 @@ import Testing
         #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
         restored.reset()
     }
+    @Test func 已接收消息恢复后仍为成功且不重新发送() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let local = V2LocalStore(directory: url); let first = repo(TestHTTPTransport(), local: local)
+        _ = try await first.load(sessionId: "session")
+        let pending = V2PendingMessage(id: "accepted-client", content: "已接收", attachmentIDs: [])
+        pending.update(.accepted)
+        first.session(id: "session").stage(pending)
+        await first.flushCache(); first.reset()
+        let http = TestHTTPTransport(); let restored = repo(http, local: V2LocalStore(directory: url))
+        restored.updateConnectivity(.init(availability: .offline))
+        _ = try await restored.load(sessionId: "session")
+        let model = restored.session(id: "session")
+        #expect(model.pendingMessages.first?.delivery == .accepted && http.calls.isEmpty)
+        model.confirmEcho(try decode(itemObject(clientID: "accepted-client"), as: V2TimelineItem.self))
+        #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
+        restored.reset()
+    }
+    @Test func 未知写入结果不因四百状态码而变成拒收() {
+        let error = HTTPError.server(statusCode: 409, message: "结果未知",
+            detail: .object(["code": .string("message_outcome_unknown")]))
+        #expect(!V2ClientFailure.isDefiniteWriteRejection(error))
+        #expect(V2ClientFailure.isDefiniteWriteRejection(HTTPError.server(statusCode: 409, message: "拒收")))
+    }
     @Test func restoredDashboardStaysReadableUntilTheCompleteInventoryReplacesIt() async throws {
         let url = location(); defer { try? FileManager.default.removeItem(at: url) }
         let local = V2LocalStore(directory: url); let http = TestHTTPTransport()

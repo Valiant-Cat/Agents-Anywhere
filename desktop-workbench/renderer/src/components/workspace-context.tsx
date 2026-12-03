@@ -40,6 +40,7 @@ import type {
 import {
   isOptimisticTimelineItem,
   markOptimisticItemFailed,
+  markOptimisticItemDelivery,
   mergeTimelineItems,
   timelineClientMessageId,
   withServerAttachments,
@@ -417,6 +418,7 @@ export type WorkspaceState = ReturnType<typeof useSessionCreation> & {
   getOptimisticSessionState: (sessionId: string) => SessionLocalTimelineState | null
   isOptimisticSession: (sessionId: string) => boolean
   markOptimisticMessageFailed: (clientMessageId: string, message: string) => void
+  markOptimisticMessageDelivery: (clientMessageId: string, delivery: "sent" | "uncertain") => void
   appendPathToComposer: (path: string) => boolean
   consumeComposerInsertion: (id: number) => void
   refreshData: () => void
@@ -1472,6 +1474,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [replaceRoute, sortSessions, transferOptimisticTop])
 
+  const markOptimisticMessageDelivery = React.useCallback((clientMessageId: string, delivery: "sent" | "uncertain") => {
+    setOptimisticMessages((prev) => {
+      const next = prev.map((entry) => entry.clientMessageId === clientMessageId
+        ? { ...entry, item: markOptimisticItemDelivery(entry.item, delivery) } : entry)
+      optimisticMessagesRef.current = next
+      return next
+    })
+  }, [])
+
   const markOptimisticMessageFailed = React.useCallback((clientMessageId: string, message: string) => {
     const failed = optimisticMessagesRef.current.find(
       (entry) => entry.clientMessageId === clientMessageId,
@@ -1683,6 +1694,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     getOptimisticSessionState,
     isOptimisticSession,
     markOptimisticMessageFailed,
+    markOptimisticMessageDelivery,
     appendPathToComposer,
     consumeComposerInsertion,
     refreshData: fetchData,

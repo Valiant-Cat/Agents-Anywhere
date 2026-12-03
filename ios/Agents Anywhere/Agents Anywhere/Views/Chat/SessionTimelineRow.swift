@@ -22,7 +22,11 @@ struct SessionTimelineRow: View, Equatable {
             case let .message(message):
                 let files = chat.session.attachmentPreviews.resolve(message.attachments, clientID: row.value.source["clientMessageId"]?.stringValue)
                 if row.value.role == .user {
-                    UserMessageBubble(text: row.text, attachments: files, onAttachment: onAttachment, loadThumbnail: chat.thumbnail)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        UserMessageBubble(text: row.text, attachments: files, onAttachment: onAttachment, loadThumbnail: chat.thumbnail)
+                        Label(String(localized: "发送成功"), systemImage: "checkmark")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         markdown
@@ -102,10 +106,16 @@ struct PendingMessageRow: View {
     let onDismiss: () -> Void
     @State private var confirmsDismiss = false
     var body: some View {
-        UserMessageBubble(text: pending.content,
+        VStack(alignment: .trailing, spacing: 4) {
+            UserMessageBubble(text: pending.content,
             attachments: chat.session.attachmentPreviews.resolve(pending.attachments.map(\.content), clientID: pending.id),
-            onAttachment: onAttachment, loadThumbnail: chat.thumbnail, isPending: pending.delivery == .sending || pending.delivery == .accepted,
+            onAttachment: onAttachment, loadThumbnail: chat.thumbnail, isPending: pending.delivery == .sending,
             onDeliveryIssue: deliveryIssue == nil ? nil : { confirmsDismiss = true })
+            Label(deliveryLabel, systemImage: deliverySymbol)
+                .font(.caption)
+                .foregroundStyle(deliveryIssue == nil ? Color.secondary : Color.orange)
+                .accessibilityIdentifier("chat.message.delivery")
+        }
         .confirmationDialog(deliveryIssue ?? "", isPresented: $confirmsDismiss, titleVisibility: .visible) {
             Button(String(localized: "返回编辑")) {
                 if chat.session.isLocalCreation { chat.onEditCreation?(pending) }
@@ -115,6 +125,22 @@ struct PendingMessageRow: View {
                 if chat.session.isLocalCreation { chat.onDiscardCreation?() } else { onDismiss() }
             }
             Button(String(localized: "取消"), role: .cancel) {}
+        }
+    }
+    private var deliveryLabel: String {
+        switch pending.delivery {
+        case .sending: String(localized: "发送中")
+        case .accepted, .confirmed: String(localized: "发送成功")
+        case .queued: String(localized: "排队中")
+        case .uncertain: String(localized: "等待确认")
+        case .rejected: String(localized: "发送失败")
+        }
+    }
+    private var deliverySymbol: String {
+        switch pending.delivery {
+        case .accepted, .confirmed: "checkmark"
+        case .rejected: "exclamationmark.circle"
+        default: "clock"
         }
     }
     private var deliveryIssue: String? {

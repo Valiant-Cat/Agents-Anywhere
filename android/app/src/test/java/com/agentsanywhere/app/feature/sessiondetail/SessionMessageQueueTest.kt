@@ -122,6 +122,15 @@ class SessionMessageQueueTest {
     }
 
     @Test
+    fun 插话保留未知结果而不是明确拒收() = withServer(
+        MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"ok":true,"result":{"ok":false,"code":"steer_outcome_unknown","message":"结果未知"}}"""),
+    ) { _, controller ->
+        val result = controller.sendMessage(SESSION_ID, "hi", "msg_1", delivery = MessageDelivery.Steer)
+        assertTrue(messageDeliveryIsUncertain(result.exceptionOrNull()!!))
+    }
+
+    @Test
     fun queueActionsReadTheWholeQueue() = withServer(
         MockResponse().setHeader("Content-Type", "application/json").setBody(queueJson(revision = 9).toString()),
     ) { server, controller ->

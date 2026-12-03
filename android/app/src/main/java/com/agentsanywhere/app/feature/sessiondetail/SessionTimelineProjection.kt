@@ -520,6 +520,8 @@ private fun JSONObject.toolTargetText(): String? {
 internal fun String.statusLabel(): String {
     return when (this) {
         "pending" -> "Pending"
+        "sent" -> "发送成功"
+        "uncertain" -> "等待确认"
         "running" -> "Running"
         "waiting_approval" -> "Approval"
         "done" -> "Done"

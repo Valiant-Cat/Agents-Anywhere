@@ -10,6 +10,23 @@ import {
 
 export const OPTIMISTIC_ITEM_PREFIX = "optimistic-message:"
 
+export type LocalMessageDelivery = "sending" | "sent" | "uncertain" | "failed"
+
+export function userMessageDelivery(item: TimelineItem): LocalMessageDelivery | null {
+  if (item.type !== "message" || item.role !== "user") return null
+  if (!isOptimisticTimelineItem(item)) return item.status === "failed" ? "failed" : "sent"
+  if (item.status === "failed") return "failed"
+  const delivery = item.source.localDelivery
+  return delivery === "sent" || delivery === "uncertain" ? delivery : "sending"
+}
+
+export function markOptimisticItemDelivery(item: TimelineItem, delivery: "sent" | "uncertain"): TimelineItem {
+  if (!isOptimisticTimelineItem(item) || item.status === "failed") return item
+  // 已获得的接收回执不能被较晚的超时降级。
+  if (item.source.localDelivery === "sent" && delivery === "uncertain") return item
+  return { ...item, source: { ...item.source, localDelivery: delivery }, updatedAt: new Date().toISOString() }
+}
+
 // Timeline arrays/items are immutable. Replacements retain the same ID/order
 // index; WeakMap keys let closed sessions and superseded arrays be collected.
 const timelineIndexes = new WeakMap<TimelineItem[], Map<string, number>>()

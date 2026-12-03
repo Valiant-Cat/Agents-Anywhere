@@ -536,6 +536,8 @@
     <string name="session_queue_save">保存</string>
     <string name="session_queue_cancel">取消</string>
     <string name="session_queue_sending">发送中</string>
+    <string name="session_message_sent">发送成功</string>
+    <string name="session_message_uncertain">等待确认</string>
     <string name="session_queue_failed">发送失败</string>
     <string name="session_queue_interrupting">等待打断</string>
     <string name="session_queue_waiting">排队中</string>

@@ -598,7 +598,7 @@ class SessionDetailController(
                     )
                     // The turn may end just before the message reaches it.
                     if (!response.ok || response.resultOk == false) {
-                        throw SteerRejected(response.resultMessage ?: response.errorMessage)
+                        throw SteerRejected(response.resultMessage ?: response.errorMessage, response.resultCode ?: response.errorCode)
                     }
                     return@runCatching SendMessageResult(attachments = uploaded)
                 }
@@ -1063,5 +1063,5 @@ data class SendMessageResult(
 )
 
 /** The running turn declined the message, usually because it had just ended. */
-class SteerRejected(message: String?) : IllegalStateException(message)
+class SteerRejected(message: String?, val code: String? = null) : IllegalStateException(message)
 

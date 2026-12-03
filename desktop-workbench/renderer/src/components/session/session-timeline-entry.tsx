@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Braces, ChevronDown, CircleAlert, Clock, Copy, FilePenLine, Sparkles } from "lucide-react"
+import { Braces, Check, ChevronDown, CircleAlert, Clock, Copy, FilePenLine, LoaderCircle, Sparkles } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
@@ -25,6 +25,7 @@ import { firstTextOf, messageText, recordsOf, textOf } from "@/components/sessio
 import { extractAttachments, stripInjectedAttachmentMentions } from "@/features/dashboard/attachments"
 import { MessageAttachments } from "@/components/session/message-attachments"
 import { CollapsibleUserMessage } from "@/components/session/collapsible-user-message"
+import { userMessageDelivery } from "@/components/session/optimistic-timeline"
 
 const MarkdownText = dynamic(() => import("../markdown-text").then((mod) => ({ default: mod.MarkdownText })), { ssr: false })
 const INLINE_REASONING_SUMMARY_MAX_CHARS = 80
@@ -163,7 +164,7 @@ function MessageCard({
   const hasAttachments = attachments.length > 0
   const message = stripInjectedAttachmentMentions(messageText(item))
   const text = hasAttachments && message.trim() === tNew("attachmentOnlyPrompt") ? "" : message
-  const showUserStatus = isUser && item.status === "failed"
+  const delivery = userMessageDelivery(item)
   if (!text && !hasAttachments) {
     if (item.role === "assistant") return null
     return (
@@ -205,7 +206,12 @@ function MessageCard({
           </div>
         ) : null}
         {!isUser ? attachmentList : null}
-        {showUserStatus ? <TimelineStatusBadge status={item.status} /> : null}
+        {delivery ? (
+          <div role="status" className={cn("flex items-center gap-1 text-xs text-muted-foreground", delivery === "failed" && "text-destructive")}>
+            {delivery === "sending" ? <LoaderCircle className="size-3 animate-spin" /> : delivery === "sent" ? <Check className="size-3" /> : delivery === "uncertain" ? <Clock className="size-3" /> : <CircleAlert className="size-3" />}
+            {tSession(delivery === "sending" ? "messageSending" : delivery === "sent" ? "messageSent" : delivery === "uncertain" ? "messageUncertain" : "sendFailed")}
+          </div>
+        ) : null}
       </div>
     </div>
   )

@@ -1024,7 +1024,7 @@ private fun SessionDetailVisit(
                         sessionId = id,
                         state = state,
                         clientMessageId = clientMessageId,
-                        status = "running",
+                        status = "sent",
                         attachments = optimisticAttachments.ifEmpty { result.attachments },
                     )
                 }
@@ -1037,6 +1037,14 @@ private fun SessionDetailVisit(
                         )
                     if (controller.hasServerEcho(state, clientMessageId)) {
                         clearComposerDraft()
+                        return@onFailure
+                    }
+                    if (com.agentsanywhere.app.feature.sessiondetail.messageDeliveryIsUncertain(error)) {
+                        clearComposerDraft()
+                        state = controller.markOptimisticMessage(
+                            sessionId = id, state = state, clientMessageId = clientMessageId,
+                            status = "uncertain",
+                        )
                         return@onFailure
                     }
                     retryClientMessageId = clientMessageId

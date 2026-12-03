@@ -68,6 +68,7 @@ import {
   buildOptimisticUserMessage,
   isOptimisticTimelineItem,
   markOptimisticItemFailed,
+  markOptimisticItemDelivery,
   mergeTimelineItems,
   preserveOptimisticItems,
   timelineClientMessageId,
@@ -274,6 +275,7 @@ function SessionDetailVisit({
     navigateToDevice,
     openSession,
     markOptimisticMessageFailed,
+    markOptimisticMessageDelivery,
     replaceHome,
     sessionControllers,
   } = useWorkspace()
@@ -804,6 +806,14 @@ function SessionDetailVisit({
       item: optimisticMessage,
     })
     let requestStarted = false
+    const updateDelivery = (delivery: "sent" | "uncertain") => {
+      markOptimisticMessageDelivery(clientMessageId, delivery)
+      setState(current => current ? {
+        ...current,
+        items: current.items.map(item => timelineClientMessageId(item) === clientMessageId
+          ? markOptimisticItemDelivery(item, delivery) : item),
+      } : current)
+    }
     let previousRuntimeState = state?.state ?? null
     let pendingRuntimeState: SessionRuntimeState | null = null
     setState((current) => {
@@ -833,16 +843,19 @@ function SessionDetailVisit({
         if (response.ok === false || result?.ok === false) {
           throw new ApiError({ status: 409, kind: "http", code: result?.code, detail: typeof result?.message === "string" && result.message ? result.message : tSession("steerFailed") })
         }
+        updateDelivery("sent")
         return true
       }
       await dashboardApi.sendSessionMessage(token, session.id, messageText, {
         attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
         clientMessageId,
       })
+      updateDelivery("sent")
       return true
     } catch (err) {
       if (requestStarted && messageWasConfirmed(controller.getSnapshot().state?.items ?? [], clientMessageId)) return true
       if (requestStarted && messageDeliveryIsUncertain(err)) {
+        updateDelivery("uncertain")
         void controller.reconcile()
         toast.info(tSession("sendConfirmationPending"))
         return true

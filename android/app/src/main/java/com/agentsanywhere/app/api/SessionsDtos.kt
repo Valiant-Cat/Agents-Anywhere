@@ -220,6 +220,7 @@ data class RemoteRpcResponse(
     /** False when the Runtime answered but declined, e.g. a steer after the turn ended. */
     val resultOk: Boolean? = null,
     val resultMessage: String? = null,
+    val resultCode: String? = null,
 )
 
 data class RemoteSessionSelectionPatchResponse(

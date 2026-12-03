@@ -38,14 +38,14 @@ struct ChatComposerDock: View {
     @State private var attachmentError: String?
     @State private var isSending = false
     @State private var importCount = 0
-    @State private var showsCommandMenu = false
+    @State private var commandMenu = CommandMenuState()
 
     private enum AttachmentPicker { case photos, files }
 
     var body: some View {
         VStack(spacing: 0) {
             if let sessionChat {
-                CommandSuggestionPanel(chat: sessionChat, draft: draft, forced: $showsCommandMenu)
+                CommandSuggestionPanel(chat: sessionChat, draft: draft, menu: $commandMenu)
             }
             ChatComposer(draft: draft, editor: editor, isStreaming: isStreaming,
                 canSend: canSend, canStop: canStop, isBusy: isBusy || isSending || importCount > 0,
@@ -53,8 +53,8 @@ struct ChatComposerDock: View {
                 maximumEditorHeight: maximumEditorHeight, controls: controls,
                 onSend: send, onStop: { Task { await onStop() } },
                 onOptions: { showsOptions = true },
-                showsCommands: sessionChat?.offersCommands == true, commandsActive: showsCommandMenu,
-                onCommands: { showsCommandMenu.toggle() },
+                showsCommands: sessionChat?.offersCommands == true, commandsActive: commandMenu.forced,
+                onCommands: { commandMenu.forced.toggle() },
                 onDraftChange: onDraftChange,
                 queueMode: queueMode, alternativeDeliveries: alternativeDeliveries,
                 onSendWith: { send($0) })

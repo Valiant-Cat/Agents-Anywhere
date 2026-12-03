@@ -1,13 +1,10 @@
 import SwiftUI
 
-/// Slash-command suggestions above the composer. It reads the draft itself so
-/// typing only re-evaluates this panel, not the page. `forced` is the ⌘ button:
-/// it lists every command regardless of the draft.
+/// 输入框上方的指令建议直接观察草稿，手动展开时列出全部指令。
 struct CommandSuggestionPanel: View {
     let chat: SessionChatModel
     @Bindable var draft: ComposerDraft
-    @Binding var forced: Bool
-    @State private var dismissedFor: String?
+    @Binding var menu: CommandMenuState
 
     private var slashQuery: String? {
         guard let intent = SlashIntent(draft.text), intent.isCommandLike, intent.suffix.isEmpty, !intent.multiline else { return nil }
@@ -18,9 +15,9 @@ struct CommandSuggestionPanel: View {
     /// Why native commands cannot run, unless /plan still gives the menu something to offer.
     private var unavailableReason: String? { chat.planningUsable ? nil : chat.commandsUnavailableReason }
     private var isVisible: Bool {
-        guard chat.offersCommands || chat.planningUsable, draft.attachments.isEmpty || forced else { return false }
-        if forced { return true }
-        guard slashQuery != nil, dismissedFor != draft.text else { return false }
+        guard chat.offersCommands || chat.planningUsable, draft.attachments.isEmpty || menu.forced else { return false }
+        if menu.forced { return true }
+        guard slashQuery != nil, menu.dismissedFor != draft.text else { return false }
         // Typing "/" explains why commands cannot run; longer text stays a message.
         if unavailableReason != nil { return draft.text.trimmingCharacters(in: .whitespaces) == "/" }
         return !suggestions.isEmpty || (chat.offeredCommands.isEmpty && (chat.isLoadingCommands || chat.commandsError != nil))
@@ -32,11 +29,16 @@ struct CommandSuggestionPanel: View {
                 HStack {
                     Text(String(localized: "指令")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Button { if forced { forced = false } else { dismissedFor = draft.text } } label: {
-                        AppSymbol("xmark", size: 11).frame(width: 36, height: 36)
+                    Button {
+                        menu.close(draft: draft.text)
+                    } label: {
+                        AppSymbol("xmark", size: 18)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "关闭"))
+                    .accessibilityIdentifier("chat.commands.close")
                 }
                 .padding(.leading, 16).padding(.trailing, 4)
                 content
@@ -47,6 +49,11 @@ struct CommandSuggestionPanel: View {
             .transition(.opacity)
             .task(id: chat.canUseCommands) { await chat.loadCommands() }
         }
+        // 删除斜杠时取消手动展开；关闭后原样保留输入，重新输入时才再次提示。
+        Color.clear.frame(height: 0)
+            .onChange(of: draft.text) { old, new in
+                menu.draftChanged(from: old, to: new)
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -99,7 +106,7 @@ struct CommandSuggestionPanel: View {
     private func row(_ command: V2RuntimeCommand) -> some View {
         let block = chat.commandBlock(command)
         return Button {
-            forced = false
+            menu.close(draft: draft.text)
             Task { await chat.choose(command) }
         } label: {
             VStack(alignment: .leading, spacing: 2) {

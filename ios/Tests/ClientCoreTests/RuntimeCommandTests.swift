@@ -3,6 +3,25 @@ import Testing
 @testable import ClientCore
 
 @Suite @MainActor struct RuntimeCommandTests {
+    @Test func closingCommandMenuSuppressesSlashWithoutClearingDraft() {
+        var menu = CommandMenuState()
+        menu.forced = true
+        let draft = "/"
+        menu.close(draft: draft)
+        #expect(!menu.forced && menu.dismissedFor == "/")
+        #expect(draft == "/")
+        menu.draftChanged(from: "/", to: "")
+        #expect(!menu.forced && menu.dismissedFor == nil)
+        menu.draftChanged(from: "", to: "/")
+        #expect(menu.dismissedFor == nil)
+    }
+
+    @Test func deletingSlashClosesEvenManuallyOpenedMenu() {
+        var menu = CommandMenuState()
+        menu.forced = true
+        menu.draftChanged(from: "/", to: "")
+        #expect(!menu.forced)
+    }
     private func command(_ id: String = "compact", aliases: [String] = [], enabled: Bool = true, acceptsArgs: Bool = false,
                          argsSchema: [String: Any]? = nil, ui: Any? = nil) throws -> V2RuntimeCommand {
         var value: [String: Any] = ["id": id, "title": id.capitalized, "aliases": aliases, "scope": "session",

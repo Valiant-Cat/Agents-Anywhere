@@ -20,6 +20,7 @@ nonisolated struct V2SessionArchive: Codable {
         let attachments: [ChatAttachment]
         let error: String?
         let rejected: Bool
+        var accepted: Bool? = nil
     }
     let session: V2SessionMeta
     let items: [JSONValue]
@@ -44,7 +45,8 @@ nonisolated struct V2SessionArchive: Codable {
             default: error = nil; rejected = false
             }
             return Pending(id: value.id, content: value.content, attachmentIDs: value.attachmentIDs,
-                attachments: value.attachments.map { $0.archived() }, error: error, rejected: rejected)
+                attachments: value.attachments.map { $0.archived() }, error: error, rejected: rejected,
+                accepted: value.delivery == .accepted)
         }
     }
 

@@ -1,5 +1,20 @@
 import Foundation
 
+struct CommandMenuState {
+    var forced = false
+    private(set) var dismissedFor: String?
+
+    mutating func close(draft: String) {
+        dismissedFor = draft
+        forced = false
+    }
+
+    mutating func draftChanged(from old: String, to new: String) {
+        if SlashIntent(old) != nil && SlashIntent(new) == nil { forced = false }
+        if new != dismissedFor { dismissedFor = nil }
+    }
+}
+
 /// Slash-command rules shared with Web and Desktop
 /// (web-next/src/components/session/runtime-command-model.ts). Only drafts
 /// naming a catalog command run as commands; paths and prose stay messages.

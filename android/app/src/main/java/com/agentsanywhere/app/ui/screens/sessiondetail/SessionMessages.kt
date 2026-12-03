@@ -1387,8 +1387,11 @@ private fun UserBubble(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val maxBubbleWidth = maxWidth * 0.78f
         val meta = when (message.status) {
+            "pending" -> if (message.optimistic) stringResource(R.string.session_queue_sending) else ""
+            "uncertain" -> stringResource(R.string.session_message_uncertain)
+            "sent" -> stringResource(R.string.session_message_sent)
             "failed" -> stringResource(R.string.session_status_failed)
-            else -> ""
+            else -> if (!message.optimistic) stringResource(R.string.session_message_sent) else ""
         }
 
         Row(

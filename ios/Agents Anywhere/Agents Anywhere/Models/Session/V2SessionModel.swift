@@ -357,7 +357,7 @@ final class V2SessionModel: Identifiable {
             let pending = V2PendingMessage(id: value.id, content: value.content, attachmentIDs: value.attachmentIDs,
                 localAttachmentIDs: value.attachments.map(\.id), attachments: value.attachments)
             let failure = V2ClientFailure(kind: .unavailable, message: value.error ?? String(localized: "上次发送的结果尚未确认，正在同步记录。请确认后再重试。"))
-            pending.update(value.rejected ? .rejected(failure) : .uncertain(failure))
+            pending.update(value.accepted == true ? .accepted : value.rejected ? .rejected(failure) : .uncertain(failure))
             attachmentPreviews.remember(value.attachments, clientID: value.id)
             return pending
         }

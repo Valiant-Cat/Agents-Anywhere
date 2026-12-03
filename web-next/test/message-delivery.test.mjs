@@ -5,7 +5,20 @@ import { registerSource } from "./helpers/onboarding-source.mjs"
 const hooks = registerSource()
 const { ApiError } = await import("../src/lib/api/errors.ts")
 const { messageDeliveryIsUncertain, messageWasConfirmed } = await import("../src/components/session/message-delivery.ts")
-const { buildOptimisticUserMessage } = await import("../src/components/session/optimistic-timeline.ts")
+const { buildOptimisticUserMessage, markOptimisticItemDelivery, markOptimisticItemFailed, userMessageDelivery, mergeTimelineItems } = await import("../src/components/session/optimistic-timeline.ts")
+
+test("发送回执与时间线回传分离，超时不覆盖已接收状态", () => {
+  const pending = buildOptimisticUserMessage({ sessionId: "s", clientMessageId: "m", text: "hi", attachments: [], items: [], nextSeq: 0 })
+  assert.equal(userMessageDelivery(pending), "sending")
+  assert.equal(userMessageDelivery(markOptimisticItemDelivery(pending, "uncertain")), "uncertain")
+  const sent = markOptimisticItemDelivery(pending, "sent")
+  assert.equal(userMessageDelivery(sent), "sent")
+  assert.equal(markOptimisticItemDelivery(sent, "uncertain"), sent)
+  assert.equal(userMessageDelivery(markOptimisticItemFailed(pending, "拒收")), "failed")
+  const echo = { ...pending, id: "server", source: { clientMessageId: "m" }, status: "done" }
+  assert.deepEqual(mergeTimelineItems([sent], [echo]), [echo])
+  assert.equal(userMessageDelivery(echo), "sent")
+})
 
 test("网络或上游确认超时不能当作明确失败", () => {
   for (const [status, code, expected] of [
