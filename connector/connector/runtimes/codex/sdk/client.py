@@ -23,9 +23,11 @@ from openai_codex.generated.v2_all import (
     SandboxPolicy,
     SortDirection,
     TextUserInput,
+    ThreadLoadedListResponse,
     ThreadResumeParams,
     ThreadSortKey,
     ThreadStartParams,
+    ThreadUnsubscribeResponse,
     TurnStartParams,
     UserInput,
     WorkspaceWriteSandboxPolicy,
@@ -186,6 +188,8 @@ class CodexSdkClient:
         self._command_notifications = CommandNotifications.for_client(client)
         self._generation = 0
         self._resume_locks: dict[str, asyncio.Lock] = {}
+        self._thread_writes: dict[str, int] = {}
+        self._releasing_threads: set[str] = set()
         self._announced_turns: set[tuple[str, str]] = set()
         self._stopping = False
         self._planning_modes: dict[str, dict] = {}
@@ -595,6 +599,17 @@ class CodexSdkClient:
         return CodexThreadResult(thread_id=thread_id, payload=payload)
 
     async def start_turn(self, request: CodexStartTurnRequest) -> CodexTurnResult:
+        if request.thread_id in self._releasing_threads:
+            raise RuntimeConflictError("会话正在释放写入权，请稍后重试。")
+        self._thread_writes[request.thread_id] = self._thread_writes.get(request.thread_id, 0) + 1
+        try:
+            return await self._start_turn(request)
+        finally:
+            self._thread_writes[request.thread_id] -= 1
+            if not self._thread_writes[request.thread_id]:
+                self._thread_writes.pop(request.thread_id)
+
+    async def _start_turn(self, request: CodexStartTurnRequest) -> CodexTurnResult:
         if request.thread_id in self._planning_modes:
             collaboration = self._planning_modes[request.thread_id]
             settings = dict(collaboration.get("settings") or {})
@@ -692,6 +707,17 @@ class CodexSdkClient:
         return CodexTurnResult(turn_id=id_of(turn), payload=payload)
 
     async def compact_thread(self, thread_id: str) -> CodexCompactResult:
+        if thread_id in self._releasing_threads:
+            raise RuntimeConflictError("会话正在释放写入权，请稍后重试。")
+        self._thread_writes[thread_id] = self._thread_writes.get(thread_id, 0) + 1
+        try:
+            return await self._compact_thread(thread_id)
+        finally:
+            self._thread_writes[thread_id] -= 1
+            if not self._thread_writes[thread_id]:
+                self._thread_writes.pop(thread_id)
+
+    async def _compact_thread(self, thread_id: str) -> CodexCompactResult:
         await ensure_codex_initialized(self._client)
         # compact() only acknowledges scheduling; its turn has no SDK stream.
         # Observe before resume/start so even notifications preceding the ACK
@@ -742,6 +768,8 @@ class CodexSdkClient:
         - caches an AsyncThread handle for later thread-scoped operations
         """
 
+        if request.thread_id in self._releasing_threads:
+            raise RuntimeConflictError("会话正在释放写入权，请稍后重试。")
         lock = self._resume_locks.setdefault(request.thread_id, asyncio.Lock())
         async with lock:
             await self._resume_thread(low_level_client, request)
@@ -775,6 +803,8 @@ class CodexSdkClient:
     async def _resume_thread(
         self, low_level_client: Any, request: CodexResumeThreadRequest
     ) -> None:
+        if request.thread_id in self._releasing_threads:
+            raise RuntimeConflictError("会话正在释放写入权，请稍后重试。")
         if request.thread_id in self._loaded_thread_ids:
             return
         thread_resume = getattr(low_level_client, "thread_resume", None)
@@ -831,7 +861,7 @@ class CodexSdkClient:
         low = codex_low_level_client(self._client)
         if low is None:
             raise RuntimeInvalidRequestError("Native planning settings are unavailable")
-        await self._resume_thread(low, CodexResumeThreadRequest(thread_id=thread_id))
+        await self.ensure_thread_resumed(low, CodexResumeThreadRequest(thread_id=thread_id))
         return self._thread_settings.get(thread_id, {})
 
     async def set_collaboration_mode(self, thread_id: str, collaboration: dict) -> None:
@@ -839,7 +869,7 @@ class CodexSdkClient:
         low = codex_low_level_client(self._client)
         if low is None:
             raise RuntimeInvalidRequestError("Native Plan controls require the Codex app-server interface")
-        await self._resume_thread(low, CodexResumeThreadRequest(thread_id=thread_id))
+        await self.ensure_thread_resumed(low, CodexResumeThreadRequest(thread_id=thread_id))
         await low.request("thread/settings/update", {"threadId": thread_id, "collaborationMode": collaboration}, response_model=CodexSettingsUpdateResponse)
         self._planning_modes[thread_id] = collaboration
 
@@ -852,6 +882,61 @@ class CodexSdkClient:
         """
 
         return thread_id in self._loaded_thread_ids
+
+    async def release_thread(self, thread_id: str) -> None:
+        resume_lock = self._resume_locks.setdefault(thread_id, asyncio.Lock())
+        if self._thread_writes.get(thread_id) or resume_lock.locked():
+            raise RuntimeConflictError("会话正在执行操作，请稍后重试取消接管。")
+        async with resume_lock:
+            if any(thread == thread_id for thread, _ in self._announced_turns):
+                raise RuntimeConflictError("会话仍有运行中的回合，请结束任务后再取消接管。")
+            self._releasing_threads.add(thread_id)
+            try:
+                async with asyncio.timeout(75):
+                    await self._release_thread(thread_id)
+            finally:
+                self._releasing_threads.discard(thread_id)
+
+    async def _release_thread(self, thread_id: str) -> None:
+        if not self.thread_loaded(thread_id):
+            return
+        request = await self._settings_request()
+        if request is None:
+            raise RuntimeInvalidRequestError("当前 Codex 不支持释放会话，请升级 Connector。")
+        generation = self._generation
+        await request(
+            "thread/unsubscribe", {"threadId": thread_id},
+            response_model=ThreadUnsubscribeResponse,
+        )
+        # 退订回执不代表卸载完成；保持所有权记录，直到原生线程实际卸载。
+        async with asyncio.timeout(75):
+            while generation == self._generation:
+                loaded: set[str] = set()
+                cursor = None
+                seen_cursors: set[str] = set()
+                while True:
+                    params = {"cursor": cursor} if cursor else {}
+                    result = await request(
+                        "thread/loaded/list", params,
+                        response_model=ThreadLoadedListResponse,
+                    )
+                    loaded.update(result.data)
+                    cursor = result.next_cursor
+                    if cursor is None:
+                        break
+                    if cursor in seen_cursors:
+                        raise RuntimeConflictError("Codex 已加载会话列表分页异常，请重试。")
+                    seen_cursors.add(cursor)
+                if generation != self._generation:
+                    break
+                if thread_id not in loaded:
+                    self._loaded_thread_ids.discard(thread_id)
+                    self._threads.pop(thread_id, None)
+                    self._thread_settings.pop(thread_id, None)
+                    self._planning_modes.pop(thread_id, None)
+                    return
+                await asyncio.sleep(0.1)
+        raise RuntimeConflictError("Codex 连接已变化，请重试取消接管。")
 
     async def update_thread_settings(
         self, thread_id: str, settings: Mapping[str, Any]

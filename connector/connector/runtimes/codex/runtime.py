@@ -1180,6 +1180,35 @@ class CodexRuntime(AgentRuntime):
             )
         return filter_commands(commands, query, limit)
 
+    async def _release_codex_thread(
+        self, session_id: str, thread_id: str | None,
+    ) -> RuntimeCommandResult:
+        command = "release-codex-thread"
+        state = self._session_states.get(session_id)
+        thread_id = thread_id or (state.external_session_id if state else None)
+        if not thread_id or self.client is None:
+            return RuntimeCommandResult(command=command, result={"released": True})
+        if not self.client.thread_loaded(thread_id):
+            return RuntimeCommandResult(command=command, result={"released": True})
+        if (
+            self._active_turn_ids.get(session_id)
+            or state is None
+            or state.status not in {"idle", "error"}
+            or (self.ipc_owner is not None and self.ipc_owner.queues.get(thread_id))
+        ):
+            return RuntimeCommandResult(
+                command=command, ok=False, code="session_busy",
+                message="会话仍在执行或有待发消息，请结束任务后再取消接管。",
+            )
+        try:
+            await self.client.release_thread(thread_id)
+        except Exception as exc:  # noqa: BLE001 - 原生失败不能误报为已释放
+            return RuntimeCommandResult(
+                command=command, ok=False, code="ownership_release_failed",
+                message=f"未能确认 Codex 写入权已释放，请重试：{exc}",
+            )
+        return RuntimeCommandResult(command=command, result={"released": True})
+
     async def execute_command(
         self,
         session_id: str,
@@ -1193,6 +1222,13 @@ class CodexRuntime(AgentRuntime):
                 name, text = command_input(command, raw, args)
             except (ValueError, TypeError):
                 name, text = "", ""
+            if name == "release-codex-thread":
+                if text.strip():
+                    return RuntimeCommandResult(
+                        command=name, ok=False, code="invalid_command",
+                        message="释放会话命令不接受参数。",
+                    )
+                return await self._release_codex_thread(session_id, external_session_id)
             if name in {OPEN_IN_CODEX_APP, KILL_CHATGPT} and text.strip():
                 return RuntimeCommandResult(
                     command=name,

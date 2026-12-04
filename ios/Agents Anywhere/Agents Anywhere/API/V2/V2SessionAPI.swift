@@ -114,7 +114,8 @@ struct V2SessionAPI: V2SessionAPIProtocol {
 
     func setTakeover(sessionId: V2SessionID, enabled: Bool) async throws -> V2SessionTakeoverResponse {
         try await transport.send(HTTPRequest<EmptyRequestBody, V2SessionTakeoverResponse>(
-            method: enabled ? .post : .delete, path: sessionPath(sessionId, suffix: "takeover")
+            method: enabled ? .post : .delete, path: sessionPath(sessionId, suffix: "takeover"),
+            timeoutInterval: enabled ? nil : 120
         ))
     }
 

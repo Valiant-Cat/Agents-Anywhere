@@ -670,6 +670,7 @@ class SessionsApi(
             serverUrl = serverUrl,
             path = "/sessions/${sessionId.urlEncode()}/takeover",
             authorizationToken = authorizationToken,
+            readTimeoutSeconds = 120,
         ).getJSONObject("session").toRemoteSession()
     }
 

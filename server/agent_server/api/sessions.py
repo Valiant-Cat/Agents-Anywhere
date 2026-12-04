@@ -1308,7 +1308,47 @@ async def disable_takeover(
     ),
 ) -> TakeoverResponse:
     try:
-        await db.get_session(session_id, user_id=user_id)
+        session = await db.get_session(session_id, user_id=user_id)
+        if session.runtime == "codex" and session.externalSessionId:
+            if not await manager.is_online(session.connectorId):
+                raise HTTPException(
+                    status_code=409, detail="设备离线，无法确认 Codex 写入权已释放，请上线后重试。",
+                )
+            was_takeover = session.takeover
+            async with timeline_write_buffer.session_fence(session_id):
+                session = await db.set_takeover(session_id, False)
+            # 原生操作可能回调 Server，不能在持有会话写入栅栏时等待。
+            try:
+                try:
+                    result = await manager.request(
+                        session.connectorId, "session.command.execute",
+                        {"sessionId": session.id, "runtime": session.runtime,
+                         "runtimeId": _session_runtime_id(session),
+                         "externalSessionId": session.externalSessionId,
+                         "command": "release-codex-thread"},
+                        timeout=90,
+                    )
+                except ConnectorOfflineError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                except (ConnectorRpcError, TimeoutError) as exc:
+                    raise HTTPException(
+                        status_code=502, detail="未能确认 Codex 写入权已释放，请升级 Connector 或重试。",
+                    ) from exc
+                if (
+                    not isinstance(result, dict)
+                    or result.get("ok") is not True
+                    or not isinstance(result.get("result"), dict)
+                    or result["result"].get("released") is not True
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(result.get("message") if isinstance(result, dict) else None)
+                        or "Connector 未确认释放 Codex 会话，请升级 Connector 后重试。",
+                    )
+            except BaseException:
+                async with timeline_write_buffer.session_fence(session_id):
+                    await db.set_takeover(session_id, was_takeover)
+                raise
         async with timeline_write_buffer.session_fence(session_id):
             session = await db.set_takeover(session_id, False)
         await _publish_session_protocol_update(

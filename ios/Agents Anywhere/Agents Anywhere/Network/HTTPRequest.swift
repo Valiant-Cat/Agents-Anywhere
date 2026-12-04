@@ -31,6 +31,7 @@ nonisolated struct HTTPRequest<Body: Encodable, Response: Decodable> {
     let requiresAuth: Bool
     /// Extra request headers, e.g. `Idempotency-Key`.
     let headers: [String: String]
+    let timeoutInterval: TimeInterval?
 
     init(
         method: HTTPMethod,
@@ -38,7 +39,8 @@ nonisolated struct HTTPRequest<Body: Encodable, Response: Decodable> {
         queryItems: [URLQueryItem] = [],
         body: Body? = nil,
         requiresAuth: Bool = true,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        timeoutInterval: TimeInterval? = nil
     ) {
         self.method = method
         self.path = path
@@ -46,6 +48,7 @@ nonisolated struct HTTPRequest<Body: Encodable, Response: Decodable> {
         self.body = body
         self.requiresAuth = requiresAuth
         self.headers = headers
+        self.timeoutInterval = timeoutInterval
     }
 }
 
@@ -55,7 +58,8 @@ nonisolated extension HTTPRequest where Body == EmptyRequestBody {
         path: String,
         queryItems: [URLQueryItem] = [],
         requiresAuth: Bool = true,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        timeoutInterval: TimeInterval? = nil
     ) {
         self.method = method
         self.path = path
@@ -63,5 +67,6 @@ nonisolated extension HTTPRequest where Body == EmptyRequestBody {
         self.body = nil
         self.requiresAuth = requiresAuth
         self.headers = headers
+        self.timeoutInterval = timeoutInterval
     }
 }

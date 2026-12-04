@@ -113,6 +113,8 @@ nonisolated private final class InterceptingURLProtocol: URLProtocol, @unchecked
         _ = try await api.realtime.recover(sessionId: "session", after: "seq:40")
         let requests = InterceptingURLProtocol.state.requests
         #expect(requests.count == responseNames.count)
+        #expect(requests[9].timeoutInterval == 120)
+        #expect(requests[8].timeoutInterval < 120)
         let expected = [
             ("GET", "/connectors/device/runtime-types"), ("POST", "/connectors/device/runtimes"),
             ("PATCH", "/connectors/device/runtimes/rti_work"), ("GET", "/connectors/device/runtimes/rti_work/catalogs/model"),
