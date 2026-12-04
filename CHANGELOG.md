@@ -4,18 +4,22 @@
 
 ## 未发布
 
+## 2.2.0.10（2026-12-04）
+
+[自部署发布说明](docs/releases/2.2.0.10.md)
+
 ### 升级须知
 
-- Codex 取消接管的写入权释放修复需要同时升级 Server 和 Connector；移动端需同步升级以等待原生释放完成，旧 Connector 会提示升级，不会误报取消成功。
+- Codex 取消接管的写入权释放修复需要同时升级 Server 和 Connector；移动端需同步升级以等待原生释放完成，旧 Connector 会提示升级，不会误报取消成功。（[49a1e1d8](https://github.com/Valiant-Cat/Agents-Anywhere/commit/49a1e1d8)）
 
 ### Codex 与 Claude
 
-- 修复取消接管后 Codex 会话仍被 Anywhere 占用的问题；会话忙碌、设备离线或释放失败时明确提示，不再显示为已取消接管。
+- 修复取消接管后 Codex 会话仍被 Anywhere 占用的问题；会话忙碌、设备离线或释放失败时明确提示，不再显示为已取消接管。（[49a1e1d8](https://github.com/Valiant-Cat/Agents-Anywhere/commit/49a1e1d8)）
 
 ### iOS
 
-- 会话回复中的本机图片直接显示预览，支持点击放大和加载失败重试，无需先打开文件入口。
-- 接管入口恢复为会话顶部的提示气泡，接管后自动隐藏；输入框展开时在底部加号右侧显示接管开关，收起时隐藏，不再单独占用输入框上方空间。
+- 会话回复中的本机图片直接显示预览，支持点击放大和加载失败重试，无需先打开文件入口。（[1a84b7de](https://github.com/Valiant-Cat/Agents-Anywhere/commit/1a84b7de)）
+- 接管入口恢复为会话顶部的提示气泡，接管后自动隐藏；输入框展开时在底部加号右侧显示接管开关，收起时隐藏，不再单独占用输入框上方空间。（[1a84b7de](https://github.com/Valiant-Cat/Agents-Anywhere/commit/1a84b7de)）
 
 ## 2.2.0.9（2026-12-03）
 
