@@ -2,11 +2,27 @@
 
 按版本记录用户能感知到的变化，最新版本在最前，每项一句话。接口变化、各端最低配套版本、数据库迁移和安装包记录见各版本的[发布说明](docs/releases/)。
 
-## 未发布
+## 2.2.0.12（2026-12-12）
+
+[自部署发布说明](docs/releases/2.2.0.12.md)
 
 ### Desktop
 
-- 修复 macOS 桌面端启动和 Codex 发现时执行 shell 初始化脚本或扫描 `/Volumes/*` PATH 而触发「访问可移除宗卷」授权的问题；不再自动导入 shell 配置中的环境变量，非标准工具路径需在运行时配置中指定。
+- 修复 macOS 桌面端启动和 Codex 发现时执行 shell 初始化脚本或扫描 `/Volumes/*` PATH 而触发「访问可移除宗卷」授权的问题；不再自动导入 shell 配置中的环境变量，非标准工具路径需在运行时配置中指定。（[043f6512](https://github.com/Valiant-Cat/Agents-Anywhere/commit/043f6512)）
+
+### Web 与 Desktop 界面
+
+- 用户消息不再在气泡底部显示发送状态文字；发送中、等待确认和发送失败只显示在气泡左侧，发送成功后自动隐藏；Agent 执行任务时显示本轮任务的实时用时。（[2004493f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2004493f)）
+
+### Android
+
+- 用户消息不再在气泡底部显示发送状态文字；发送中、等待确认和发送失败只显示在气泡左侧，发送成功后自动隐藏；Agent 执行任务时显示本轮任务的实时用时。（[2004493f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2004493f)）
+
+### iOS
+
+- 用户消息不再在气泡底部显示发送状态文字；发送中、等待确认和发送失败只显示在气泡左侧，发送成功后自动隐藏；Agent 执行任务时显示本轮任务的实时用时。（[2004493f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2004493f)）
+- 输入框展开时，接管开关移到发送按钮左侧并用分隔线隔开；移除独立指令按钮，继续输入 `/` 即可调出指令。（[0d528409](https://github.com/Valiant-Cat/Agents-Anywhere/commit/0d528409)）
+- 选择 `/goal` 后的目标标签移入输入框内部，关闭按钮扩大到完整的点按区域，可以明确退出目标输入。（[0d528409](https://github.com/Valiant-Cat/Agents-Anywhere/commit/0d528409)）
 
 ## 2.2.0.11（2026-12-11）
 
