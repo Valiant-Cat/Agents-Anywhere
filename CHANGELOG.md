@@ -4,9 +4,13 @@
 
 ## 未发布
 
+## 2.2.0.11（2026-12-11）
+
+[自部署发布说明](docs/releases/2.2.0.11.md)
+
 ### Desktop
 
-- 自部署服务保存最新 macOS、Windows 和 Android 安装包，下载和更新直接通过自有服务器，不再跳转 GitHub；GitHub Release 继续保留。
+- 自部署服务保存最新 macOS、Windows 和 Android 安装包，下载和更新直接通过自有服务器，不再跳转 GitHub；GitHub Release 继续保留。（[66cc7d07](https://github.com/Valiant-Cat/Agents-Anywhere/commit/66cc7d07)）
 
 ## 2.2.0.10（2026-12-04）
 
