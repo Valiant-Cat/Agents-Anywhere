@@ -464,7 +464,8 @@ def create_app(
 
     app.include_router(
         desktop_downloads.create_download_router(
-            os.environ.get("AGENT_SERVER_DOWNLOAD_RELEASE_REPO")
+            os.environ.get("AGENT_SERVER_DOWNLOAD_RELEASE_REPO"),
+            os.environ.get("AGENT_SERVER_DOWNLOAD_DIR"),
         )
     )
 

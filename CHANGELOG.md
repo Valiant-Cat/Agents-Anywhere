@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### Desktop
+
+- 自部署服务保存最新 macOS、Windows 和 Android 安装包，下载和更新直接通过自有服务器，不再跳转 GitHub；GitHub Release 继续保留。
+
 ## 2.2.0.10（2026-12-04）
 
 [自部署发布说明](docs/releases/2.2.0.10.md)

@@ -72,6 +72,17 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           test -s ~/.ssh/known_hosts
+      - name: 获取本次发布安装包并校验
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          mkdir -p installers
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir installers \
+            --pattern 'Agents-Anywhere-latest.dmg' --pattern 'Agents-Anywhere-latest.dmg.sha256' \
+            --pattern 'Agents-Anywhere-Setup-latest.exe' --pattern 'Agents-Anywhere-Setup-latest.exe.sha256' \
+            --pattern 'Agents-Anywhere-latest.apk' --pattern 'Agents-Anywhere-latest.apk.sha256'
+          python3 scripts/verify-installers.py installers
       - name: 上传并部署
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -80,6 +91,8 @@ jobs:
           options="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30"
           ssh $options "$remote" "mkdir -p /opt/agents-anywhere/incoming/$RELEASE_COMMIT"
           scp $options image.tar.gz image.tar.gz.sha256 scripts/deploy-self-hosted.sh "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          scp $options -r installers "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          scp $options scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
           ssh $options "$remote" "bash /opt/agents-anywhere/incoming/$RELEASE_COMMIT/deploy-self-hosted.sh $RELEASE_COMMIT"
       - name: 清理临时密钥
         if: always()

@@ -18,6 +18,12 @@ test -f "$root/deploy/oauth.py"
 test -f "$root/deploy/oauth-source.sha256"
 cd "$incoming"
 sha256sum -c image.tar.gz.sha256
+python3 "$incoming/verify-installers.py" "$incoming/installers"
+mkdir -p "$root/downloads/releases"
+if [[ ! -d "$root/downloads/releases/$release" ]]; then
+    mv "$incoming/installers" "$root/downloads/releases/$release"
+fi
+python3 "$incoming/verify-installers.py" "$root/downloads/releases/$release"
 gzip -dc image.tar.gz | docker load
 
 # 只有源文件与首次核对的版本一致，才允许应用已保留的线上登录补丁。
@@ -42,6 +48,9 @@ services:
     image: $image
     environment:
       AGENT_SERVER_DOWNLOAD_RELEASE_REPO: \${AGENT_SERVER_DOWNLOAD_RELEASE_REPO:-Valiant-Cat/Agents-Anywhere}
+      AGENT_SERVER_DOWNLOAD_DIR: /downloads
+    volumes:
+      - $root/downloads:/downloads:ro
 EOF
 compose=(docker compose -p agents-anywhere --env-file "$root/.env"
     -f "$repo/docker/docker-compose.postgres.yml"
@@ -54,9 +63,20 @@ old=$(docker inspect agents-anywhere-server-next-1 --format '{{.Image}}')
 docker tag "$old" "agents-anywhere-rollback:$release"
 cp "$root/deploy/image.yml.tmp" "$root/deploy/rollback.yml"
 sed -i "s|$image|agents-anywhere-rollback:$release|g" "$root/deploy/rollback.yml"
+previous_download=$(readlink "$root/downloads/latest" || true)
+if [[ -e "$root/downloads/latest" && ! -L "$root/downloads/latest" ]]; then
+    echo "下载入口不是符号链接，需人工检查，停止部署"
+    exit 1
+fi
 
 rollback() {
     echo "部署未完成；恢复旧应用镜像，数据库不自动降级。备份：$backup"
+    if [[ -n "$previous_download" ]]; then
+        ln -sfn "$previous_download" "$root/downloads/rollback-$release"
+        mv -Tf "$root/downloads/rollback-$release" "$root/downloads/latest"
+    else
+        rm -f "$root/downloads/latest"
+    fi
     "${compose[@]}" -f "$root/deploy/rollback.yml" up -d --no-build --no-deps server-next || true
     cp "$root/deploy/rollback.yml" "$root/deploy/image.yml"
 }
@@ -64,6 +84,9 @@ trap rollback ERR
 # 构建与备份成功后才进入短暂维护窗口，避免迁移期间旧服务仍访问数据库。
 "${compose[@]}" stop server-next
 "${compose[@]}" -f "$root/deploy/image.yml.tmp" run --rm --no-deps migrate-next
+# 保留旧版本目录供在途下载和回滚使用，校验完成后原子切换入口。
+ln -sfn "releases/$release" "$root/downloads/latest-$release"
+mv -Tf "$root/downloads/latest-$release" "$root/downloads/latest"
 "${compose[@]}" -f "$root/deploy/image.yml.tmp" up -d --no-build --no-deps server-next
 healthy=false
 for attempt in $(seq 1 60); do
@@ -75,9 +98,11 @@ for attempt in $(seq 1 60); do
 done
 [[ "$healthy" == true ]]
 curl --fail --silent --show-error --max-time 15 https://aa.xmfind.cn/api/v2/health/ready
-# 只校验入口跳转，不跟随 GitHub，安装包可独立于 Server 发布。
-code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 15 https://aa.xmfind.cn/download/windows/latest)
-[[ "$code" == 302 ]]
+# 真实范围请求确认服务端直接供包，不再跳转 GitHub。
+for platform in mac windows android; do
+    code=$(curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' --range 0-15 --max-time 15 "https://aa.xmfind.cn/download/$platform/latest")
+    [[ "$code" == 206 ]]
+done
 mv "$root/deploy/image.yml.tmp" "$root/deploy/image.yml"
 printf '%s\n' "$release" > "$root/deploy/current-release"
 trap - ERR
