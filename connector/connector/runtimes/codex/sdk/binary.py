@@ -59,9 +59,14 @@ def read_login_shell_path(shell: str | None = None) -> LoginShellPathResult:
     Side effects:
     - starts the user's shell with login and interactive flags
     - waits up to a short timeout for shell initialization
+
+    Windows and macOS use inherited and explicitly configured tool paths.
+    Starting a shell from the macOS app can initialize tools that access a
+    removable volume before the user opens a project, which triggers a TCC
+    prompt.
     """
 
-    if sys.platform == "win32":
+    if sys.platform in {"darwin", "win32"}:
         return LoginShellPathResult(shell=None, path=None)
 
     selected_shell = shell or default_login_shell()

@@ -533,6 +533,30 @@ process.stdin.on('end', () => process.exit(0));
   } finally { await packaged.shutdown(); }
 });
 
+test("macOS 补充常用工具路径、去重并过滤可移除宗卷 PATH", (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...descriptor, value: "darwin" });
+  const originalPath = process.env.PATH;
+  t.after(() => {
+    Object.defineProperty(process, "platform", descriptor);
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  });
+  process.env.PATH = "/custom/bin:/Volumes/Disk_APFS/tools/bin:/usr/bin:/custom/bin";
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aa-desktop-path-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const supervisor = supervisorFixture(root);
+  const environment = (supervisor as unknown as {
+    connectorEnvironment(): NodeJS.ProcessEnv;
+  }).connectorEnvironment();
+  const entries = environment.PATH!.split(":");
+  assert.deepEqual(entries, [...new Set([
+    path.dirname(process.execPath),
+    "/custom/bin", "/usr/bin", path.join(root, ".local", "bin"),
+    "/opt/homebrew/bin", "/usr/local/bin", "/bin", "/usr/sbin", "/sbin",
+  ])]);
+});
+
 test("the Connector network setting replaces any proxy choice inherited from the shell", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aa-desktop-proxy-env-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

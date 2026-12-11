@@ -36,8 +36,8 @@ type EventName = BackendEventName;
 
 /**
  * Owns every stateful Desktop service. Construction is synchronous so the
- * process can report ready immediately; the two slow startup steps (reading the
- * login shell environment and the first Connector ownership probe) run in
+ * process can report ready immediately; the two slow startup steps (preparing
+ * the startup environment and the first Connector ownership probe) run in
  * `initialize()` and never delay the window.
  */
 export class BackendState {
@@ -122,8 +122,7 @@ export class BackendState {
     try {
       const shellEnvironment = await readShellEnvironment().catch(() => ({} as NodeJS.ProcessEnv));
       if (Object.keys(shellEnvironment).length === 0) {
-        // Without it, a GUI launch on macOS may not find codex or claude on PATH.
-        this.appendLog({ level: "WARNING", message: "Could not read the login shell environment; the Connector starts with Desktop's own PATH." });
+        this.appendLog({ level: "WARNING", message: "未能读取启动环境；Connector 将使用桌面端继承的环境及默认工具路径。" });
       }
       if (this.closed) return;
       this.connector.setShellEnvironment(shellEnvironment);

@@ -18,7 +18,7 @@ Renderer -> narrow preload IPC -------------------------------------------------
 ```
 
 The backend reports ready as soon as its loopback server is listening. Connector
-ownership, the login-shell environment snapshot and installation bookkeeping run
+ownership, startup environment preparation and installation bookkeeping run
 afterwards, so none of them delay the window. Connector log lines are coalesced
 into batches before they reach the renderer, which keeps one chatty Connector
 from causing a render per line.
@@ -27,6 +27,23 @@ On Windows, closing the window hides it to the system tray and keeps the local
 Connector running. Click the tray icon or choose **打开 Agents Anywhere** to
 reopen the window. Choose **退出** from the tray menu to confirm exit and stop
 the local Connector; cancelling keeps the app running.
+
+## macOS 启动环境与宗卷授权
+
+macOS 桌面端和 Connector 继承启动进程的环境，不再执行登录或交互 shell，也不会自动加载
+`.zshenv`、`.zprofile`、`.zshrc`。这样可避免 shell 插件和初始化脚本在桌面端启动时
+访问外置磁盘并触发「访问可移除宗卷」授权。Linux 和 Windows 的环境读取方式不变。
+
+Connector 继续补充 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 和系统工具路径。
+macOS 上从终端启动时继承到的 `/Volumes/*` PATH 项也会被过滤，避免在用户选择项目前
+访问可移除宗卷。仅在 shell 配置中声明的 PATH、代理或 API 密钥不会自动导入；请使用
+桌面端的 Connector 代理设置及运行时配置。非标准目录安装的 Codex（例如 NVM 目录或外置盘）
+可在运行时配置中填写可执行文件绝对路径，或使用内置 Codex。
+
+此调整不是绕过系统授权：会话实际读取外置磁盘中的项目时，macOS 仍可能正常请求授权。
+正式签名和公证不能代替文件访问授权；也不需要为此重置系统隐私权限。未签名或
+ad-hoc 安装包被替换后，系统可能无法匹配旧授权记录并再次询问。需要跨版本保持授权时，
+发布包应使用同一张 `Developer ID Application` 证书签名；首次访问外置盘仍由用户允许。
 
 ## Add projects by dropping folders
 
@@ -441,7 +458,7 @@ when its stdin closes. The backend owns the log, so Main appends to it directly
 whenever no ready backend is running. A launch whose backend never becomes ready
 shows a native error box with the log directory before quitting.
 
-Startup work after `ready` (shell environment, ownership, installation record,
+Startup work after `ready` (startup environment, ownership, installation record,
 binding adoption, the launch auto-start) reports failures where the renderer
 looks: the gate while ownership is not settled, the Connector's `lastError` once
 it is. An RPC process that exits without being stopped also records its exit and

@@ -102,7 +102,7 @@
     <string name="runtime_config_field_codex_home">Codex data directory</string>
     <string name="runtime_config_field_codex_home_description">Stores configuration, sign-in data, and session history for this Codex instance. Running Codex instances cannot use the same directory.</string>
     <string name="runtime_config_field_use_system_codex">Use System Codex</string>
-    <string name="runtime_config_field_use_system_codex_description">Use the Codex executable from your login shell PATH. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex.</string>
+    <string name="runtime_config_field_use_system_codex_description">Use a system-installed Codex from the inherited or configured tool paths. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex.</string>
     <string name="runtime_config_field_ipc_enabled">Follow Codex App / IDE sessions (IPC)</string>
     <string name="runtime_config_field_ipc_enabled_description">Join the Codex desktop app / IDE extension IPC router so threads open in a Codex window are followed and operated through that window. Turn this off to always run threads in the connector\'s own Codex app-server.</string>
     <string name="runtime_config_field_ipc_deeplink_handoff">Hand locked threads to the Codex App</string>

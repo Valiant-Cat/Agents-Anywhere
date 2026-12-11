@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -156,6 +157,25 @@ def test_windows_does_not_run_posix_login_shell(monkeypatch):
         binary.subprocess, "run", lambda *a, **kw: pytest.fail("must use Windows PATH")
     )
     assert binary.read_login_shell_path().path is None
+
+
+def test_macos_codex_discovery_does_not_run_shell_or_modify_inherited_path(
+    monkeypatch,
+):
+    monkeypatch.setattr(binary.sys, "platform", "darwin")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("PATH", "/controlled/bin:/usr/bin")
+    monkeypatch.setattr(
+        binary.subprocess, "run", lambda *a, **kw: pytest.fail("must not start a shell")
+    )
+
+    result = binary.read_login_shell_path()
+    environment, shell_path = binary.codex_runtime_environment({"EXAMPLE": "1"})
+
+    assert result == binary.LoginShellPathResult(shell=None, path=None)
+    assert shell_path == result
+    assert environment["PATH"] == os.environ["PATH"]
+    assert environment["EXAMPLE"] == "1"
 
 
 @pytest.mark.parametrize("suffix", [".ps1", ".cmd", ".bat"])

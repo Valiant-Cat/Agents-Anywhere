@@ -700,7 +700,7 @@
         },
         "useSystemCodex": {
           "label": "使用系统 Codex",
-          "description": "优先使用登录 Shell PATH 中的 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。"
+          "description": "优先使用继承或配置的工具路径中的系统 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。"
         },
         "ipcEnabled": {
           "label": "跟随 Codex App / IDE 会话（IPC）",

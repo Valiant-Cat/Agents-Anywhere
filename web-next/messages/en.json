@@ -700,7 +700,7 @@
         },
         "useSystemCodex": {
           "label": "Use System Codex",
-          "description": "Use the Codex executable from your login shell PATH. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex."
+          "description": "Use a system-installed Codex from the inherited or configured tool paths. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex."
         },
         "ipcEnabled": {
           "label": "Follow Codex App / IDE sessions (IPC)",

@@ -102,7 +102,7 @@
     <string name="runtime_config_field_codex_home">Codex 数据目录</string>
     <string name="runtime_config_field_codex_home_description">保存此 Codex 实例的配置、登录信息和会话历史。正在运行的 Codex 实例不能使用同一个目录。</string>
     <string name="runtime_config_field_use_system_codex">使用系统 Codex</string>
-    <string name="runtime_config_field_use_system_codex_description">优先使用登录 Shell PATH 中的 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。</string>
+    <string name="runtime_config_field_use_system_codex_description">优先使用继承或配置的工具路径中的系统 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。</string>
     <string name="runtime_config_field_ipc_enabled">跟随 Codex App / IDE 会话（IPC）</string>
     <string name="runtime_config_field_ipc_enabled_description">接入 Codex 桌面 App / IDE 插件的 IPC 路由：在 Codex 窗口里打开的线程会被跟随，并通过该窗口代为操作。关闭后所有线程始终在 Connector 自己的 Codex app-server 中运行。</string>
     <string name="runtime_config_field_ipc_deeplink_handoff">把被锁定的线程交给 Codex App</string>

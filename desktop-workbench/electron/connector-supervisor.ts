@@ -1133,7 +1133,9 @@ export class ConnectorSupervisor {
         path.join(appData, "npm"),
       );
     }
-    return [...new Set(entries.filter(Boolean))];
+    return [...new Set(entries.filter(entry =>
+      Boolean(entry)
+      && !(process.platform === "darwin" && removableVolumePath(entry))))];
   }
 
   private refreshLocalState(): void {
@@ -1236,6 +1238,11 @@ export class ConnectorSupervisor {
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
   }
+}
+
+function removableVolumePath(entry: string): boolean {
+  const normalized = path.normalize(entry);
+  return normalized === "/Volumes" || normalized.startsWith("/Volumes/");
 }
 
 interface Rendezvous {

@@ -3,6 +3,10 @@ import { spawn } from "node:child_process";
 const SNAPSHOT_TIMEOUT_MS = 3_500;
 
 export async function readShellEnvironment(): Promise<NodeJS.ProcessEnv> {
+  // macOS 启动时不执行用户配置；其中的目录扫描和插件可能触发宗卷授权。
+  // 工具路径的补充由 Connector supervisor 负责。
+  if (process.platform === "darwin") return { ...process.env };
+
   for (const [executable, args] of candidateCommands()) {
     const environment = await runEnvironmentCommand(executable, args);
     if (environment && Object.keys(environment).length > 0) return environment;

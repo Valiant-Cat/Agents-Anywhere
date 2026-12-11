@@ -11288,13 +11288,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use the Codex executable from your login shell PATH. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex."
+            "value": "Use a system-installed Codex from the inherited or configured tool paths. If it is unavailable, the bundled Codex is used automatically. Turn this off to always use the bundled Codex."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "优先使用登录 Shell PATH 中的 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。"
+            "value": "优先使用继承或配置的工具路径中的系统 Codex；如果找不到，则自动使用捆绑的 Codex。关闭后将始终只使用捆绑的 Codex。"
           }
         }
       }

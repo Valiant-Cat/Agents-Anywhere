@@ -43,7 +43,7 @@ def codex_config_schema() -> dict[str, Any]:
                 "type": "boolean",
                 "title": "Use System Codex",
                 "description": (
-                    "Use the Codex executable found in the user's login shell PATH. "
+                    "Use a system-installed Codex found in the inherited or configured tool paths. "
                     "If it is unavailable, fall back to the bundled Codex executable. "
                     "Turn this off to always use the bundled Codex executable."
                 ),
