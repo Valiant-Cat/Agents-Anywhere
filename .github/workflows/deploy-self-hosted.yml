@@ -7,6 +7,11 @@ on:
         required: true
         type: string
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 要重新部署的正式版本标签，例如 v2.2.0.13
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +32,11 @@ jobs:
         with:
           ref: ${{ inputs.release_tag || github.ref }}
           fetch-depth: 0
+      - name: 检出本次工作流工具
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
       - name: 校验发布标签及分支
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -90,9 +100,9 @@ jobs:
           remote="root@$DEPLOY_HOST"
           options="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30"
           ssh $options "$remote" "mkdir -p /opt/agents-anywhere/incoming/$RELEASE_COMMIT"
-          scp $options image.tar.gz image.tar.gz.sha256 scripts/deploy-self-hosted.sh "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          scp $options image.tar.gz image.tar.gz.sha256 release-tools/scripts/deploy-self-hosted.sh "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
           scp $options -r installers "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
-          scp $options scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          scp $options release-tools/scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
           ssh $options "$remote" "bash /opt/agents-anywhere/incoming/$RELEASE_COMMIT/deploy-self-hosted.sh $RELEASE_COMMIT"
       - name: 清理临时密钥
         if: always()

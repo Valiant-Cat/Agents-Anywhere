@@ -30,5 +30,7 @@ def verify(directory: Path) -> None:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     verify(Path(sys.argv[1]))
     print("三个安装包 SHA-256 校验通过")

@@ -1,9 +1,9 @@
 """统一发布版本及工作流依赖回归。"""
 
 import importlib.util
-from pathlib import Path
 import plistlib
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
@@ -49,6 +49,14 @@ class ReleaseConfigTest(unittest.TestCase):
         )
         self.assertIn('${REF_NAME#ios-testflight-}', ios)
         self.assertIn("release_tag:", ios.split("workflow_dispatch:", 1)[1])
+
+    def test_self_hosted_deploy_can_reuse_fixed_tools_for_a_release_tag(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/deploy-self-hosted.yml").read_text()
+        self.assertIn("release_tag:", workflow.split("workflow_dispatch:", 1)[1])
+        self.assertIn("path: release-tools", workflow)
+        self.assertIn("release-tools/scripts/deploy-self-hosted.sh", workflow)
+        self.assertIn("release-tools/scripts/verify-installers.py", workflow)
 
     def test_ios_package_declares_export_compliance(self):
         root = Path(__file__).resolve().parents[1]

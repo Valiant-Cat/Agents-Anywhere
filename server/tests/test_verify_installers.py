@@ -2,12 +2,15 @@
 
 import hashlib
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify-installers.py"
 spec = importlib.util.spec_from_file_location(
-    "verify_installers", Path(__file__).resolve().parents[2] / "scripts" / "verify-installers.py",
+    "verify_installers", SCRIPT,
 )
 assert spec is not None and spec.loader is not None
 module = importlib.util.module_from_spec(spec)
@@ -27,6 +30,17 @@ def installers(tmp_path: Path) -> Path:
 
 def test_complete_installers(installers: Path) -> None:
     module.verify(installers)
+
+
+def test_cli_writes_utf8_with_ascii_console(installers: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, SCRIPT, installers],
+        capture_output=True,
+        env={"PYTHONIOENCODING": "ascii"},
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8")
+    assert "SHA-256" in result.stdout.decode("utf-8")
 
 
 @pytest.mark.parametrize("problem", ["missing", "empty", "hash", "filename", "symlink", "checksum"])
