@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 保持编辑器身份不变，仅重新排列左侧操作栏、编辑器与右侧按钮。
+/// 保持编辑器身份不变，仅重新排列左侧操作栏、编辑器与右侧控制组。
 struct ComposerLayout: Layout {
     let expanded: Bool
     let maximumEditorHeight: CGFloat
@@ -18,16 +18,11 @@ struct ComposerLayout: Layout {
         let button = controls.touchTarget
         let inset = expanded ? controls.expandedBottomInset : controls.collapsedInset
         let buttonY = expanded ? bounds.maxY - inset - button : bounds.midY - button / 2
-        let trailingWidth = button * (subviews.count > 3 ? 2 : 1)
-        let leadingWidth = expanded
-            ? min(subviews[0].sizeThatFits(.unspecified).width, max(button, bounds.width - inset * 2 - trailingWidth - 8))
-            : button
+        let trailingWidth = trailingControlsWidth(in: bounds.width, subviews: subviews)
+        let leadingWidth = button
         subviews[0].place(at: CGPoint(x: bounds.minX + inset, y: buttonY), proposal: .init(width: leadingWidth, height: button))
-        subviews[2].place(at: CGPoint(x: bounds.maxX - inset - button, y: buttonY), proposal: .init(width: button, height: button))
-        // An optional fourth control (the command menu) sits just left of send.
-        if subviews.count > 3 {
-            subviews[3].place(at: CGPoint(x: bounds.maxX - inset - button * 2, y: buttonY), proposal: .init(width: button, height: button))
-        }
+        subviews[2].place(at: CGPoint(x: bounds.maxX - inset - trailingWidth, y: buttonY),
+                          proposal: .init(width: trailingWidth, height: button))
         let textHeight = editorHeight(width: bounds.width, subviews: subviews)
         let textX = expanded ? controls.textInset : inset + button + controls.collapsedTextGap
         subviews[1].place(
@@ -37,9 +32,16 @@ struct ComposerLayout: Layout {
     }
 
     private func editorWidth(in width: CGFloat, subviews: Subviews) -> CGFloat {
-        let extra = subviews.count > 3 ? controls.touchTarget : 0
-        return max(1, expanded ? width - controls.textInset * 2
-            : width - (controls.touchTarget + controls.collapsedInset + controls.collapsedTextGap) * 2 - extra)
+        guard !expanded else { return max(1, width - controls.textInset * 2) }
+        let controlsWidth = controls.touchTarget + trailingControlsWidth(in: width, subviews: subviews)
+        return max(1, width - controlsWidth - controls.collapsedInset * 2 - controls.collapsedTextGap * 2)
+    }
+
+    private func trailingControlsWidth(in width: CGFloat, subviews: Subviews) -> CGFloat {
+        let button = controls.touchTarget
+        let available = max(button, width - controls.textInset * 2 - button - 8)
+        let measured = subviews[2].sizeThatFits(.init(width: nil, height: button)).width
+        return min(max(button, ceil(measured)), available)
     }
 
     private func editorHeight(width: CGFloat, subviews: Subviews) -> CGFloat {

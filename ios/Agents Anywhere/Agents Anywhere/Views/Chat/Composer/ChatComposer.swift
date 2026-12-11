@@ -16,10 +16,8 @@ struct ChatComposer: View {
     var takeoverEnabled: Bool?
     var canChangeTakeover = false
     var onTakeoverChange: (Bool) -> Void = { _ in }
-    /// Shown beside send when the session's runtime offers slash commands.
-    var showsCommands = false
-    var commandsActive = false
-    var onCommands: () -> Void = {}
+    var goalDraftActive = false
+    var onCancelGoalDraft: () -> Void = {}
     /// Reports draft mutations from this subtree only. Persisting the draft
     /// must not make the page root observe the editor's text.
     var onDraftChange: () -> Void = {}
@@ -35,92 +33,7 @@ struct ChatComposer: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
-            VStack(spacing: 0) {
-                if !draft.attachments.isEmpty { attachmentTray }
-                ComposerLayout(expanded: draft.isExpanded, maximumEditorHeight: maximumEditorHeight, controls: controls) {
-                    HStack(spacing: 8) {
-                        Button(action: onOptions) {
-                            AppSymbol("plus", size: 24)
-                                .frame(width: controls.touchTarget, height: controls.touchTarget)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "附件与对话选项"))
-                        .accessibilityIdentifier("chat.composer.options")
-
-                        if draft.isExpanded, let takeoverEnabled {
-                            HStack(spacing: 5) {
-                                Toggle("", isOn: Binding(
-                                    get: { takeoverEnabled },
-                                    set: onTakeoverChange
-                                ))
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.mini)
-                                .tint(AppTheme.primaryControlBackground(colorScheme))
-                                .accessibilityLabel(String(localized: "接管会话"))
-                                .accessibilityIdentifier("chat.composer.takeover")
-                                Text(String(localized: "接管"))
-                                    .font(.footnote.weight(.medium))
-                                    .lineLimit(1)
-                                    .accessibilityHidden(true)
-                            }
-                            .disabled(!canChangeTakeover)
-                            .frame(minHeight: controls.touchTarget)
-                        }
-                    }
-
-                    ZStack(alignment: .topLeading) {
-                        if draft.text.isEmpty {
-                            Text(placeholder)
-                                .font(.body)
-                                .lineLimit(1)
-                                .foregroundStyle(.secondary)
-                                .allowsHitTesting(false)
-                        }
-                        NativeComposerEditor(draft: draft, controller: editor, maximumHeight: maximumEditorHeight, onCommandSend: onSend)
-                    }
-
-                    Button(action: showsStop ? onStop : onSend) {
-                        AppSymbol(showsStop ? "stop.fill" : "arrow.up", size: showsStop ? 13 : 18)
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(AppTheme.primaryControlForeground(colorScheme))
-                            .frame(width: controls.sendDiameter, height: controls.sendDiameter)
-                            .background(AppTheme.primaryControlBackground(colorScheme).opacity((showsStop ? canStop : canSend && draft.canAttemptSend) && !isBusy ? 1 : 0.42), in: Circle())
-                            .frame(width: controls.touchTarget, height: controls.touchTarget)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isBusy || (showsStop ? !canStop : !canSend || !draft.canAttemptSend))
-                    .contextMenu {
-                        if !showsStop, !isBusy, canSend, draft.canAttemptSend, !alternativeDeliveries.isEmpty {
-                            Button(String(localized: "排队"), systemImage: "text.badge.plus", action: onSend)
-                            ForEach(alternativeDeliveries, id: \.self) { delivery in
-                                Button(delivery == .steer ? String(localized: "引导当前任务") : String(localized: "打断并发送"),
-                                       systemImage: delivery == .steer ? "arrow.turn.down.right" : "bolt") { onSendWith(delivery) }
-                            }
-                        }
-                    }
-                    .accessibilityLabel(showsStop ? String(localized: "停止生成") : queueMode && isStreaming ? String(localized: "排队") : String(localized: "发送消息"))
-                    .accessibilityHint(draft.isComposing ? String(localized: "请先确认输入法候选文字") : "")
-                    .accessibilityIdentifier("chat.composer.send")
-
-                    if showsCommands {
-                        Button(action: onCommands) {
-                            AppSymbol("command", size: 18)
-                                .foregroundStyle(commandsActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                                .frame(width: controls.touchTarget, height: controls.touchTarget)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "指令"))
-                        .accessibilityAddTraits(commandsActive ? .isSelected : [])
-                        .accessibilityIdentifier("chat.composer.commands")
-                    }
-                }
-            }
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: draft.isExpanded ? controls.expandedCornerRadius : controls.collapsedCornerRadius))
-            .glassEffectID("composer", in: glass)
+            composerSurface
         }
         .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
         .padding(.top, 8)
@@ -133,7 +46,169 @@ struct ChatComposer: View {
         .onChange(of: draft.attachments) { _, _ in onDraftChange() }
     }
 
+    private var composerSurface: some View {
+        VStack(spacing: 0) {
+            if goalDraftActive { goalDraftTag }
+            if !draft.attachments.isEmpty { attachmentTray }
+            composerLayout
+        }
+        .glassEffect(.regular.interactive(), in: .rect(
+            cornerRadius: draft.isExpanded ? controls.expandedCornerRadius : controls.collapsedCornerRadius
+        ))
+        .glassEffectID("composer", in: glass)
+    }
+
+    private var composerLayout: some View {
+        ComposerLayout(
+            expanded: draft.isExpanded,
+            maximumEditorHeight: maximumEditorHeight,
+            controls: controls
+        ) {
+            leadingControls
+            editorArea
+            trailingControls
+        }
+    }
+
+    private var leadingControls: some View {
+        HStack(spacing: 8) {
+            Button(action: onOptions) {
+                AppSymbol("plus", size: 24)
+                    .frame(width: controls.touchTarget, height: controls.touchTarget)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "附件与对话选项"))
+            .accessibilityIdentifier("chat.composer.options")
+        }
+    }
+
+    private var editorArea: some View {
+        ZStack(alignment: .topLeading) {
+            if draft.text.isEmpty {
+                Text(placeholder)
+                    .font(.body)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .allowsHitTesting(false)
+            }
+            NativeComposerEditor(
+                draft: draft,
+                controller: editor,
+                maximumHeight: maximumEditorHeight,
+                onCommandSend: onSend
+            )
+        }
+    }
+
+    private var trailingControls: some View {
+        HStack(spacing: 8) {
+            if draft.isExpanded, let takeoverEnabled {
+                takeoverControl(enabled: takeoverEnabled)
+
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.24))
+                    .frame(width: 1, height: 24)
+                    .accessibilityHidden(true)
+            }
+            sendButton
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func takeoverControl(enabled: Bool) -> some View {
+        HStack(spacing: 5) {
+            Toggle("", isOn: Binding(
+                get: { enabled },
+                set: onTakeoverChange
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(AppTheme.primaryControlBackground(colorScheme))
+            .accessibilityLabel(String(localized: "接管会话"))
+            .accessibilityIdentifier("chat.composer.takeover")
+            Text(String(localized: "接管"))
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .accessibilityHidden(true)
+        }
+        .disabled(!canChangeTakeover)
+        .frame(minHeight: controls.touchTarget)
+    }
+
+    private var sendButton: some View {
+        Button(action: showsStop ? onStop : onSend) {
+            AppSymbol(showsStop ? "stop.fill" : "arrow.up", size: showsStop ? 13 : 18)
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(AppTheme.primaryControlForeground(colorScheme))
+                .frame(width: controls.sendDiameter, height: controls.sendDiameter)
+                .background(
+                    AppTheme.primaryControlBackground(colorScheme).opacity(sendBackgroundOpacity),
+                    in: Circle()
+                )
+                .frame(width: controls.touchTarget, height: controls.touchTarget)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!sendEnabled)
+        .contextMenu {
+            if !showsStop, !isBusy, canSend, draft.canAttemptSend, !alternativeDeliveries.isEmpty {
+                Button(String(localized: "排队"), systemImage: "text.badge.plus", action: onSend)
+                ForEach(alternativeDeliveries, id: \.self) { delivery in
+                    Button(delivery == .steer ? String(localized: "引导当前任务") : String(localized: "打断并发送"),
+                           systemImage: delivery == .steer ? "arrow.turn.down.right" : "bolt") {
+                        onSendWith(delivery)
+                    }
+                }
+            }
+        }
+        .accessibilityLabel(sendAccessibilityLabel)
+        .accessibilityHint(draft.isComposing ? String(localized: "请先确认输入法候选文字") : "")
+        .accessibilityIdentifier("chat.composer.send")
+    }
+
+    private var sendEnabled: Bool {
+        !isBusy && (showsStop ? canStop : canSend && draft.canAttemptSend)
+    }
+
+    private var sendBackgroundOpacity: Double {
+        sendEnabled ? 1 : 0.42
+    }
+
+    private var sendAccessibilityLabel: String {
+        if showsStop { return String(localized: "停止生成") }
+        if queueMode && isStreaming { return String(localized: "排队") }
+        return String(localized: "发送消息")
+    }
+
     private var showsStop: Bool { isStreaming && !(queueMode && draft.hasSendableContent) }
+
+    private var goalDraftTag: some View {
+        HStack(spacing: 4) {
+            Label {
+                Text(String(localized: "目标"))
+            } icon: {
+                AppSymbol("target", size: 14)
+            }
+            .font(.caption.weight(.medium))
+
+            Button(action: onCancelGoalDraft) {
+                AppSymbol("xmark", size: 16)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "退出目标输入"))
+            .accessibilityIdentifier("chat.composer.goal.cancel")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .background(Color.secondary.opacity(0.10), in: Capsule())
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private var attachmentTray: some View {
         ScrollView(.horizontal) {

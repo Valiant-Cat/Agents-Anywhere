@@ -58,8 +58,8 @@ struct ChatComposerDock: View {
                 takeoverEnabled: sessionChat?.session.metadata?.takeover,
                 canChangeTakeover: sessionChat?.canChangeTakeover == true && !takeoverBusy,
                 onTakeoverChange: onTakeoverChange,
-                showsCommands: sessionChat?.offersCommands == true, commandsActive: commandMenu.forced,
-                onCommands: { commandMenu.forced.toggle() },
+                goalDraftActive: sessionChat?.goalMode == true,
+                onCancelGoalDraft: { sessionChat?.goalMode = false },
                 onDraftChange: onDraftChange,
                 queueMode: queueMode, alternativeDeliveries: alternativeDeliveries,
                 onSendWith: { send($0) })

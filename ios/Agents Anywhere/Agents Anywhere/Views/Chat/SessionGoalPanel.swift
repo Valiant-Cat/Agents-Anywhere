@@ -54,17 +54,6 @@ struct SessionGoalPanel: View {
         }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8).disabled(
           chat.isWorking)
       }
-      if chat.goalMode {
-        HStack {
-          Text(String(localized: "目标"))
-          Button {
-            chat.goalMode = false
-          } label: {
-            Image(systemName: "xmark")
-          }.accessibilityLabel(String(localized: "退出目标输入"))
-          Spacer()
-        }.font(.caption).padding(.horizontal, 16)
-      }
     }
     .sheet(isPresented: $editing) {
       NavigationStack {
