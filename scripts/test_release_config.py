@@ -54,6 +54,7 @@ class ReleaseConfigTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/deploy-self-hosted.yml").read_text()
         self.assertIn("release_tag:", workflow.split("workflow_dispatch:", 1)[1])
+        self.assertIn("reuse_uploaded_files:", workflow.split("workflow_dispatch:", 1)[1])
         self.assertIn("path: release-tools", workflow)
         self.assertIn("release-tools/scripts/deploy-self-hosted.sh", workflow)
         self.assertIn("release-tools/scripts/verify-installers.py", workflow)

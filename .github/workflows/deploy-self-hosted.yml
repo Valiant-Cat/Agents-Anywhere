@@ -12,6 +12,11 @@ on:
         description: 要重新部署的正式版本标签，例如 v2.2.0.13
         required: true
         type: string
+      reuse_uploaded_files:
+        description: 仅重试同一提交已上传的大文件
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -100,9 +105,13 @@ jobs:
           remote="root@$DEPLOY_HOST"
           options="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30"
           ssh $options "$remote" "mkdir -p /opt/agents-anywhere/incoming/$RELEASE_COMMIT"
-          scp $options image.tar.gz image.tar.gz.sha256 release-tools/scripts/deploy-self-hosted.sh "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
-          scp $options -r installers "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
-          scp $options release-tools/scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          if [[ "${{ inputs.reuse_uploaded_files }}" == "true" ]]; then
+            scp $options release-tools/scripts/deploy-self-hosted.sh release-tools/scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          else
+            scp $options image.tar.gz image.tar.gz.sha256 release-tools/scripts/deploy-self-hosted.sh "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+            scp $options -r installers "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+            scp $options release-tools/scripts/verify-installers.py "$remote:/opt/agents-anywhere/incoming/$RELEASE_COMMIT/"
+          fi
           ssh $options "$remote" "bash /opt/agents-anywhere/incoming/$RELEASE_COMMIT/deploy-self-hosted.sh $RELEASE_COMMIT"
       - name: 清理临时密钥
         if: always()
