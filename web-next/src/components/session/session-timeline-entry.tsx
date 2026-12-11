@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Braces, Check, ChevronDown, CircleAlert, Clock, Copy, FilePenLine, LoaderCircle, Sparkles } from "lucide-react"
+import { Braces, ChevronDown, CircleAlert, Clock, Copy, FilePenLine, LoaderCircle, Sparkles } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
@@ -211,6 +211,36 @@ function MessageCard({
       attachmentUrl={attachmentUrl}
     />
   )
+  const deliveryReason = delivery === "failed"
+    ? textOf(item.content.error) || tSession("sendFailed")
+    : delivery === "uncertain"
+      ? tSession("messageUncertain")
+      : null
+  const deliveryIndicator = delivery === "sending" ? (
+    <span
+      role="status"
+      aria-label={tSession("messageSending")}
+      title={tSession("messageSending")}
+      className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+    >
+      <LoaderCircle className="size-4 animate-spin" />
+    </span>
+  ) : delivery === "uncertain" || delivery === "failed" ? (
+    <button
+      type="button"
+      aria-label={deliveryReason ?? undefined}
+      title={deliveryReason ?? undefined}
+      className={cn(
+        "flex size-5 shrink-0 items-center justify-center rounded-full",
+        delivery === "failed" ? "text-destructive" : "text-muted-foreground",
+      )}
+      onClick={() => {
+        if (deliveryReason) toast.error(deliveryReason)
+      }}
+    >
+      {delivery === "failed" ? <CircleAlert className="size-4" /> : <Clock className="size-4" />}
+    </button>
+  ) : null
 
   return (
     <div className={cn("flex min-w-0 w-full max-w-full overflow-hidden", isUser && "justify-end")}>
@@ -218,24 +248,24 @@ function MessageCard({
         "flex min-w-0 w-full flex-col gap-2 text-sm leading-relaxed",
         isUser ? "max-w-[88%] items-end" : "max-w-full",
       )}>
-        {isUser ? attachmentList : null}
-        {content ? (
-          <div
-            className={cn(
-              "min-w-0 max-w-full",
-              isUser ? "rounded-2xl bg-secondary px-4 py-3 text-secondary-foreground" : "bg-transparent px-0 py-1",
-            )}
-          >
-            {isUser ? <CollapsibleUserMessage>{content}</CollapsibleUserMessage> : content}
+        {isUser ? (
+          <div className="flex min-w-0 max-w-full items-end gap-2">
+            {deliveryIndicator}
+            <div className="flex min-w-0 flex-col items-end gap-2">
+              {attachmentList}
+              {content ? (
+                <div className="min-w-0 max-w-full rounded-2xl bg-secondary px-4 py-3 text-secondary-foreground">
+                  <CollapsibleUserMessage>{content}</CollapsibleUserMessage>
+                </div>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-        {!isUser ? attachmentList : null}
-        {delivery ? (
-          <div role="status" className={cn("flex items-center gap-1 text-xs text-muted-foreground", delivery === "failed" && "text-destructive")}>
-            {delivery === "sending" ? <LoaderCircle className="size-3 animate-spin" /> : delivery === "sent" ? <Check className="size-3" /> : delivery === "uncertain" ? <Clock className="size-3" /> : <CircleAlert className="size-3" />}
-            {tSession(delivery === "sending" ? "messageSending" : delivery === "sent" ? "messageSent" : delivery === "uncertain" ? "messageUncertain" : "sendFailed")}
-          </div>
-        ) : null}
+        ) : (
+          <>
+            {content}
+            {attachmentList}
+          </>
+        )}
       </div>
     </div>
   )

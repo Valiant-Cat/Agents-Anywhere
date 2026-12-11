@@ -71,6 +71,6 @@ fun planReviewStatus(state: RemotePlanningState?, document: PlanDocument): Int? 
 }
 
 // Python isoformat() writes "+00:00", which Instant.parse rejects before API 31.
-private fun parseInstant(value: String?): Instant? = value?.takeIf(String::isNotBlank)?.let {
+internal fun parseInstant(value: String?): Instant? = value?.takeIf(String::isNotBlank)?.let {
     runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() ?: runCatching { Instant.parse(it) }.getOrNull()
 }

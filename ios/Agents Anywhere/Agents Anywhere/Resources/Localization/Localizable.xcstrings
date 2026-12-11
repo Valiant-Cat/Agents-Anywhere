@@ -19222,6 +19222,23 @@
         }
       }
     },
+    "用时": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elapsed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用时"
+          }
+        }
+      }
+    },
     "正在思考": {
       "extractionState": "manual",
       "localizations": {

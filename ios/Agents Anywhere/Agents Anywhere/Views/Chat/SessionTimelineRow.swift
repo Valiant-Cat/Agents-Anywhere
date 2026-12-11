@@ -9,6 +9,7 @@ struct SessionTimelineRow: View, Equatable {
     let disclosures: TimelineDisclosureState
     let onFile: (String) -> Void
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
+    @State private var serverDeliveryIssue: String?
 
     /// Observation still re-evaluates this row when its own model changes; the
     /// comparison only stops sibling invalidations from reaching every row.
@@ -22,11 +23,15 @@ struct SessionTimelineRow: View, Equatable {
             case let .message(message):
                 let files = chat.session.attachmentPreviews.resolve(message.attachments, clientID: row.value.source["clientMessageId"]?.stringValue)
                 if row.value.role == .user {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        UserMessageBubble(text: row.text, attachments: files, onAttachment: onAttachment, loadThumbnail: chat.thumbnail)
-                        Label(String(localized: "发送成功"), systemImage: "checkmark")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    let failed = row.value.status == .failed
+                    UserMessageBubble(
+                        text: row.text,
+                        attachments: files,
+                        onAttachment: onAttachment,
+                        loadThumbnail: chat.thumbnail,
+                        delivery: failed ? .failed : .sent,
+                        onDeliveryIssue: failed ? { serverDeliveryIssue = serverDeliveryReason(message) } : nil
+                    )
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         markdown
@@ -50,6 +55,16 @@ struct SessionTimelineRow: View, Equatable {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .traceChatLayout("row:\(row.id)", state: "generation=\(row.layoutGeneration), status=\(row.value.status.rawValue)")
+        .confirmationDialog(
+            serverDeliveryIssue ?? "",
+            isPresented: Binding(
+                get: { serverDeliveryIssue != nil },
+                set: { if !$0 { serverDeliveryIssue = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "关闭"), role: .cancel) { serverDeliveryIssue = nil }
+        }
         // Long presses belong to the text selection interaction inside the row.
         // A row-wide context menu would intercept them and highlight the item.
     }
@@ -60,6 +75,22 @@ struct SessionTimelineRow: View, Equatable {
             .id(row.layoutGeneration)
             .frame(minHeight: row.value.isStreamingText ? lineHeight : nil, alignment: .topLeading)
     }
+
+    private func serverDeliveryReason(_ message: V2MessageContent) -> String {
+        guard let error = message.raw["error"], error != .null else {
+            return String(localized: "发送失败")
+        }
+        return error["message"]?.stringValue
+            ?? error["code"]?.stringValue
+            ?? error.readableText
+    }
+}
+
+enum UserMessageDeliveryVisual: Equatable {
+    case sent
+    case sending
+    case uncertain
+    case failed
 }
 
 struct UserMessageBubble: View {
@@ -67,7 +98,7 @@ struct UserMessageBubble: View {
     var attachments: [ChatMessageAttachment] = []
     var onAttachment: (V2AttachmentContent) -> Void = { _ in }
     var loadThumbnail: (V2AttachmentContent) async throws -> Data? = { _ in nil }
-    var isPending = false
+    var delivery: UserMessageDeliveryVisual = .sent
     var onDeliveryIssue: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
@@ -86,13 +117,20 @@ struct UserMessageBubble: View {
             .overlay(alignment: .bottomLeading) {
                 // Delivery state occupies the existing leading gutter, so the
                 // echo never changes text wrapping or attachment width.
-                if isPending {
+                switch delivery {
+                case .sending:
                     ProgressView().progressViewStyle(.circular).controlSize(.small)
                         .frame(width: 18, height: 44).offset(x: -26).accessibilityLabel(String(localized: "正在发送消息"))
-                } else if let onDeliveryIssue {
-                    Button(action: onDeliveryIssue) {
+                case .uncertain:
+                    Button(action: { onDeliveryIssue?() }) {
+                        Image(systemName: "clock").foregroundStyle(.secondary).frame(width: 24, height: 44)
+                    }.buttonStyle(.plain).offset(x: -30).accessibilityLabel(String(localized: "等待确认"))
+                case .failed:
+                    Button(action: { onDeliveryIssue?() }) {
                         AppSymbol("exclamationmark.circle").foregroundStyle(.red).frame(width: 24, height: 44)
                     }.buttonStyle(.plain).offset(x: -30).accessibilityLabel(String(localized: "查看发送问题"))
+                case .sent:
+                    EmptyView()
                 }
             }
         }
@@ -106,16 +144,10 @@ struct PendingMessageRow: View {
     let onDismiss: () -> Void
     @State private var confirmsDismiss = false
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            UserMessageBubble(text: pending.content,
+        UserMessageBubble(text: pending.content,
             attachments: chat.session.attachmentPreviews.resolve(pending.attachments.map(\.content), clientID: pending.id),
-            onAttachment: onAttachment, loadThumbnail: chat.thumbnail, isPending: pending.delivery == .sending,
+            onAttachment: onAttachment, loadThumbnail: chat.thumbnail, delivery: deliveryVisual,
             onDeliveryIssue: deliveryIssue == nil ? nil : { confirmsDismiss = true })
-            Label(deliveryLabel, systemImage: deliverySymbol)
-                .font(.caption)
-                .foregroundStyle(deliveryIssue == nil ? Color.secondary : Color.orange)
-                .accessibilityIdentifier("chat.message.delivery")
-        }
         .confirmationDialog(deliveryIssue ?? "", isPresented: $confirmsDismiss, titleVisibility: .visible) {
             Button(String(localized: "返回编辑")) {
                 if chat.session.isLocalCreation { chat.onEditCreation?(pending) }
@@ -127,20 +159,12 @@ struct PendingMessageRow: View {
             Button(String(localized: "取消"), role: .cancel) {}
         }
     }
-    private var deliveryLabel: String {
+    private var deliveryVisual: UserMessageDeliveryVisual {
         switch pending.delivery {
-        case .sending: String(localized: "发送中")
-        case .accepted, .confirmed: String(localized: "发送成功")
-        case .queued: String(localized: "排队中")
-        case .uncertain: String(localized: "等待确认")
-        case .rejected: String(localized: "发送失败")
-        }
-    }
-    private var deliverySymbol: String {
-        switch pending.delivery {
-        case .accepted, .confirmed: "checkmark"
-        case .rejected: "exclamationmark.circle"
-        default: "clock"
+        case .sending: .sending
+        case .accepted, .confirmed, .queued: .sent
+        case .uncertain: .uncertain
+        case .rejected: .failed
         }
     }
     private var deliveryIssue: String? {

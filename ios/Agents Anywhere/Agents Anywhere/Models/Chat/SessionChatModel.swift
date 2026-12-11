@@ -73,6 +73,14 @@ final class SessionChatModel {
         guard let status = session.runtime.state?.status else { return false }
         return [.running, .pending, .waiting, .waitingApproval, .stopping, .blocked].contains(status)
     }
+    /// The current turn starts with its latest user message. Runtime state
+    /// refreshes can be recreated, so the message timestamp is the stable clock.
+    var activeTaskStartedAt: Date? {
+        guard session.runtime.state?.status == .running else { return nil }
+        return session.timeline.reversed().first {
+            $0.value.type == .message && $0.value.role == .user
+        }.flatMap { V2Timestamp.date($0.value.createdAt) }
+    }
     /// The configured instance name, like Web, then its runtime type. Status
     /// copy names the Agent the user chose instead of a generic "Agent".
     var agentName: String {

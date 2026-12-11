@@ -400,7 +400,8 @@
     <string name="session_notice_response_failed">Could not send the runtime response.</string>
     <string name="session_interrupt_failed">Could not interrupt this session.</string>
     <string name="session_approval_resolve_failed">Could not resolve approval.</string>
-    <string name="session_agent_working">%1$s is working</string>
+    <string name="session_agent_working">%1$s is working on the task</string>
+    <string name="session_agent_working_elapsed">%1$s · %2$s elapsed…</string>
     <string name="session_agent_interrupting">Interrupting %1$s</string>
     <string name="session_agent_fallback">Agent</string>
     <string name="session_device_offline_placeholder">Device is offline. You can\'t chat right now.</string>
@@ -455,6 +456,7 @@
     <string name="session_failed_send_action">See why it was not sent</string>
     <string name="session_failed_send_title">Message not sent</string>
     <string name="session_failed_send_body">%1$s\n\nDeleting removes only this unsent message. Text in the message box stays as it is.</string>
+    <string name="session_message_uncertain_detail">Delivery hasn\'t been confirmed yet. Check whether the session received the message before sending it again.</string>
     <string name="session_show_less">Show less</string>
     <string name="session_read_more">Read more</string>
     <string name="session_copy_reply">Copy reply</string>
@@ -538,8 +540,8 @@
     <string name="session_queue_save">Save</string>
     <string name="session_queue_cancel">Cancel</string>
     <string name="session_queue_sending">Sending</string>
-    <string name="session_message_sent">发送成功</string>
-    <string name="session_message_uncertain">等待确认</string>
+    <string name="session_message_sent">Sent</string>
+    <string name="session_message_uncertain">Waiting for confirmation</string>
     <string name="session_queue_failed">Failed</string>
     <string name="session_queue_interrupting">Interrupting</string>
     <string name="session_queue_waiting">Queued</string>

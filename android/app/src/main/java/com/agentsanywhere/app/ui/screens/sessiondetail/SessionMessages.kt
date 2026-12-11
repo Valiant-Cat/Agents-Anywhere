@@ -2,7 +2,11 @@ package com.agentsanywhere.app.ui.screens.sessiondetail
 
 import android.net.Uri
 import com.agentsanywhere.app.api.PlanDocument
+import com.agentsanywhere.app.feature.sessiondetail.formatRuntimeElapsedClock
 import com.agentsanywhere.app.feature.sessiondetail.placePlanDocuments
+import com.agentsanywhere.app.feature.sessiondetail.parseInstant
+import com.agentsanywhere.app.feature.sessiondetail.runtimeElapsedSeconds
+import com.agentsanywhere.app.feature.sessiondetail.userMessageDeliveryVisual
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -50,6 +54,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +88,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.Font
@@ -103,7 +110,7 @@ import com.agentsanywhere.app.feature.sessiondetail.TimelineAttachment
 import com.agentsanywhere.app.feature.sessiondetail.TimelineAgentCallAction
 import com.agentsanywhere.app.feature.sessiondetail.TimelineMessage
 import com.agentsanywhere.app.feature.sessiondetail.TimelineMessageKind
-import com.agentsanywhere.app.feature.sessiondetail.isFailedLocalSend
+import com.agentsanywhere.app.feature.sessiondetail.UserMessageDeliveryVisual
 import com.agentsanywhere.app.ui.designsystem.LocalAAColors
 import com.agentsanywhere.app.ui.designsystem.noRippleClickable
 import com.valentinilk.shimmer.shimmer
@@ -276,6 +283,7 @@ internal fun MessageList(
     forceLatestRequest: Int,
     streamLatestRequest: Int,
     workingLabel: String?,
+    workingStartedAtMillis: Long? = null,
     turnInProgress: Boolean = workingLabel != null,
     notices: List<RuntimeNotice> = emptyList(),
     canRespondToNotices: Boolean = false,
@@ -292,6 +300,7 @@ internal fun MessageList(
     onShareReply: (List<String>) -> Unit,
     onOpenFile: (String) -> Unit,
     onFailedMessage: (TimelineMessage) -> Unit = {},
+    onUncertainMessage: (TimelineMessage) -> Unit = {},
     onRespondNotice: (RuntimeNotice, RuntimeNoticeAction, Map<String, Any?>?) -> Unit = { _, _, _ -> },
 ) {
     val listState = rememberLazyListState(
@@ -511,7 +520,10 @@ internal fun MessageList(
                     if (displayWorkingLabel != null) {
                         item(key = "working-indicator") {
                             DisableSelection {
-                                WorkingIndicator(label = displayWorkingLabel)
+                                WorkingIndicator(
+                                    label = displayWorkingLabel,
+                                    startedAtMillis = workingStartedAtMillis,
+                                )
                             }
                         }
                     }
@@ -547,6 +559,7 @@ internal fun MessageList(
                                             onCopyMessage = onCopyMessage,
                                             onOpenFile = onOpenFile,
                                             onFailedMessage = onFailedMessage,
+                                            onUncertainMessage = onUncertainMessage,
                                             interaction = interactionByTarget[item.message.sourceItemId],
                                             canRespondToNotices = canRespondToNotices,
                                             respondingNoticeIds = respondingNoticeIds,
@@ -1148,8 +1161,26 @@ private fun ReconnectGroup(messages: List<TimelineMessage>, darkMode: Boolean) {
 }
 
 @Composable
-private fun WorkingIndicator(label: String) {
+private fun WorkingIndicator(label: String, startedAtMillis: Long?) {
     val muted = LocalAAColors.current.muted
+    var nowMillis by remember(startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAtMillis) {
+        if (startedAtMillis == null) return@LaunchedEffect
+        nowMillis = System.currentTimeMillis()
+        while (true) {
+            delay(1000)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+    val text = if (startedAtMillis == null) {
+        label
+    } else {
+        stringResource(
+            R.string.session_agent_working_elapsed,
+            label,
+            formatRuntimeElapsedClock(runtimeElapsedSeconds(startedAtMillis, nowMillis)),
+        )
+    }
     Row(
         modifier = Modifier.padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1157,7 +1188,7 @@ private fun WorkingIndicator(label: String) {
     ) {
         WorkingSpinner(color = muted)
         Text(
-            text = label,
+            text = text,
             color = muted,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
@@ -1236,6 +1267,7 @@ private fun TimelineMessageRow(
     onCopyMessage: (String) -> Unit,
     onOpenFile: (String) -> Unit,
     onFailedMessage: (TimelineMessage) -> Unit = {},
+    onUncertainMessage: (TimelineMessage) -> Unit = {},
     interaction: RuntimeNotice? = null,
     canRespondToNotices: Boolean = false,
     respondingNoticeIds: Set<String> = emptySet(),
@@ -1301,6 +1333,7 @@ private fun TimelineMessageRow(
                 onOpenAttachment,
                 onCopyMessage,
                 onFailedMessage,
+                onUncertainMessage,
             )
             MessageAuthor.Agent -> AgentMessageContent(
                 message = message,
@@ -1383,21 +1416,25 @@ private fun UserBubble(
     onOpenAttachment: (TimelineAttachment) -> Unit,
     onCopyMessage: (String) -> Unit,
     onFailedMessage: (TimelineMessage) -> Unit = {},
+    onUncertainMessage: (TimelineMessage) -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val maxBubbleWidth = maxWidth * 0.78f
-        val meta = when (message.status) {
-            "pending" -> if (message.optimistic) stringResource(R.string.session_queue_sending) else ""
-            "uncertain" -> stringResource(R.string.session_message_uncertain)
-            "sent" -> stringResource(R.string.session_message_sent)
-            "failed" -> stringResource(R.string.session_status_failed)
-            else -> if (!message.optimistic) stringResource(R.string.session_message_sent) else ""
-        }
+        val delivery = message.userMessageDeliveryVisual()
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.Bottom,
         ) {
+            if (delivery != UserMessageDeliveryVisual.Sent) {
+                UserDeliveryIndicator(
+                    delivery = delivery,
+                    onFailed = { onFailedMessage(message) },
+                    onUncertain = { onUncertainMessage(message) },
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -1470,59 +1507,57 @@ private fun UserBubble(
                         }
                     }
                 }
-                if (message.isFailedLocalSend) {
-                    DisableSelection {
-                        FailedSendMarker(onClick = { onFailedMessage(message) })
-                    }
-                } else if (meta.isNotBlank()) {
-                    DisableSelection {
-                        Text(
-                            text = meta,
-                            color = if (message.status == "failed") {
-                                LocalAAColors.current.errorIcon
-                            } else {
-                                LocalAAColors.current.muted
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
             }
         }
     }
 }
 
-/** Marks a send that failed on this device; tapping it shows why and offers deletion. */
 @Composable
-private fun FailedSendMarker(onClick: () -> Unit) {
-    val color = LocalAAColors.current.errorIcon
-    Row(
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClickLabel = stringResource(R.string.session_failed_send_action),
-                role = Role.Button,
-                onClick = onClick,
+private fun UserDeliveryIndicator(
+    delivery: UserMessageDeliveryVisual,
+    onFailed: () -> Unit,
+    onUncertain: () -> Unit,
+) {
+    val colors = LocalAAColors.current
+    when (delivery) {
+        UserMessageDeliveryVisual.Sending -> {
+            val description = stringResource(R.string.session_queue_sending)
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .semantics { contentDescription = description },
+                contentAlignment = Alignment.Center,
+            ) {
+                WorkingSpinner(color = colors.muted)
+            }
+        }
+        UserMessageDeliveryVisual.Uncertain,
+        UserMessageDeliveryVisual.Failed -> {
+            val failed = delivery == UserMessageDeliveryVisual.Failed
+            val description = stringResource(
+                if (failed) R.string.session_failed_send_action else R.string.session_message_uncertain,
             )
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Lucide.CircleAlert,
-            contentDescription = null,
-            tint = color,
-            modifier = Modifier.size(13.dp),
-        )
-        Text(
-            text = stringResource(R.string.session_failed_send_status),
-            color = color,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = description,
+                        role = Role.Button,
+                        onClick = if (failed) onFailed else onUncertain,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (failed) Lucide.CircleAlert else Lucide.Clock,
+                    contentDescription = description,
+                    tint = if (failed) colors.errorIcon else colors.muted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        UserMessageDeliveryVisual.Sent -> Unit
     }
 }
 

@@ -2,6 +2,7 @@ package com.agentsanywhere.app.feature.sessiondetail
 
 import com.agentsanywhere.app.api.ApiException
 import java.io.IOException
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,4 +18,21 @@ class MessageDeliveryTest {
         assertFalse(messageDeliveryIsUncertain(ApiException("拒收", statusCode = 409)))
         assertFalse(messageDeliveryIsUncertain(SteerRejected("回合已结束", "turn_ended")))
     }
+
+    @Test
+    fun 用户消息交付状态映射到气泡左侧图标() {
+        assertEquals(UserMessageDeliveryVisual.Sending, message("pending", optimistic = true).userMessageDeliveryVisual())
+        assertEquals(UserMessageDeliveryVisual.Uncertain, message("uncertain", optimistic = true).userMessageDeliveryVisual())
+        assertEquals(UserMessageDeliveryVisual.Failed, message("failed", optimistic = true).userMessageDeliveryVisual())
+        assertEquals(UserMessageDeliveryVisual.Failed, message("failed").userMessageDeliveryVisual())
+        assertEquals(UserMessageDeliveryVisual.Sent, message("done").userMessageDeliveryVisual())
+    }
+
+    private fun message(status: String, optimistic: Boolean = false) = TimelineMessage(
+        id = "message",
+        author = MessageAuthor.User,
+        text = "测试消息",
+        status = status,
+        optimistic = optimistic,
+    )
 }

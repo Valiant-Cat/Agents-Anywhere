@@ -106,6 +106,7 @@ import com.agentsanywhere.app.feature.sessiondetail.completeSnapshotLoad
 import com.agentsanywhere.app.feature.sessiondetail.failSnapshotLoad
 import com.agentsanywhere.app.feature.sessiondetail.isValidAttachmentMediaType
 import com.agentsanywhere.app.feature.sessiondetail.isInternalRuntimeError
+import com.agentsanywhere.app.feature.sessiondetail.latestUserMessageStartedAtMillis
 import com.agentsanywhere.app.feature.sessiondetail.hasPendingOptimisticSend
 import com.agentsanywhere.app.feature.sessiondetail.isFailedLocalSend
 import com.agentsanywhere.app.feature.sessiondetail.RuntimeCommand
@@ -1928,6 +1929,11 @@ private fun SessionDetailVisit(
         }
         else -> null
     }
+    val workingStartedAtMillis = if (runtimeStatus == SessionRuntimeStatus.Running) {
+        latestUserMessageStartedAtMillis(state.messages)
+    } else {
+        null
+    }
     val showInterrupt = state.interrupting || (
         connectorOnline && canUseInterrupt && runtimeStatus in setOf(
             SessionRuntimeStatus.Waiting,
@@ -2108,6 +2114,7 @@ private fun SessionDetailVisit(
                                 forceLatestRequest = forceLatestRequest,
                                 streamLatestRequest = streamLatestRequest,
                                 workingLabel = workingLabel,
+                                workingStartedAtMillis = workingStartedAtMillis,
                                 turnInProgress = turnInProgress,
                                 notices = state.notices.notices,
                                 canRespondToNotices = canRespondToNotice,
@@ -2124,6 +2131,9 @@ private fun SessionDetailVisit(
                                 onShareReply = ::requestShare,
                                 onOpenFile = ::openReferencedFile,
                                 onFailedMessage = { failedMessageId = it.id },
+                                onUncertainMessage = {
+                                    showToast(context.getString(R.string.session_message_uncertain_detail))
+                                },
                                 onRespondNotice = ::respondNotice,
                             )
                         }

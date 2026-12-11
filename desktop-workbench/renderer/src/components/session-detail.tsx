@@ -82,6 +82,7 @@ import { sessionRuntimeId, sessionRuntimeType } from "@/features/dashboard/runti
 import { useWorkspace } from "@/components/workspace-context"
 import { INITIAL_TIMELINE_LIMIT, loadInitialSessionState, effectiveRuntimeStatus } from "@/components/session/session-remote-state"
 import type { SessionRemoteState, SessionStateCache } from "@/components/session/session-state-cache"
+import { latestUserMessageStartedAt, runtimeElapsedParts } from "@/components/session/session-runtime-elapsed"
 
 type SessionDetailProps = {
   token: string
@@ -237,6 +238,36 @@ function writeComposerDraft(sessionId: string, value: string) {
   }
 }
 
+function RuntimeWorkingStatus({
+  runtime,
+  startedAt,
+}: {
+  runtime: string
+  startedAt: number
+}) {
+  const tSession = useTranslations("dashboard.session")
+  const [now, setNow] = React.useState(() => Date.now())
+
+  React.useEffect(() => {
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+
+  const elapsed = runtimeElapsedParts(now - startedAt)
+  const duration = elapsed.hours > 0
+    ? tSession("runtimeElapsedHours", { hours: elapsed.hours, minutes: elapsed.minutes })
+    : elapsed.minutes > 0
+      ? tSession("runtimeElapsedMinutes", { minutes: elapsed.minutes, seconds: elapsed.seconds })
+      : tSession("runtimeElapsedSeconds", { seconds: elapsed.seconds })
+
+  return (
+    <span className="tabular-nums">
+      {tSession("runtimeWorkingElapsed", { runtime, duration })}
+    </span>
+  )
+}
+
 export function SessionDetail(props: SessionDetailProps) {
   const { sessionStateCache } = useWorkspace()
   return <SessionDetailVisit
@@ -369,6 +400,10 @@ function SessionDetailVisit({
   const session = state?.session ?? fallbackSession
   const runtimeState = state?.state ?? null
   const runtimeStatus = effectiveRuntimeStatus(runtimeState, session)
+  const runtimeElapsedStartedAt = React.useMemo(
+    () => runtimeStatus === "running" ? latestUserMessageStartedAt(state?.items ?? []) : null,
+    [runtimeStatus, state?.items],
+  )
   const turnInProgress = runtimeStatus === "waiting"
     || runtimeStatus === "pending"
     || runtimeStatus === "running"
@@ -1387,11 +1422,15 @@ function SessionDetailVisit({
                 runtimeStatus === "running" ? "flex" : "hidden md:flex",
               )}>
                 <Loader2 className="size-4 animate-spin" />
-                <span>
-                  {runtimeStatus === "waiting" || runtimeStatus === "pending"
-                    ? tSession("runtimePending", { runtime: takeoverAgent })
-                    : tSession("runtimeWorking", { runtime: takeoverAgent })}
-                </span>
+                {runtimeStatus === "running" && runtimeElapsedStartedAt !== null ? (
+                  <RuntimeWorkingStatus runtime={takeoverAgent} startedAt={runtimeElapsedStartedAt} />
+                ) : (
+                  <span>
+                    {runtimeStatus === "waiting" || runtimeStatus === "pending"
+                      ? tSession("runtimePending", { runtime: takeoverAgent })
+                      : tSession("runtimeWorking", { runtime: takeoverAgent })}
+                  </span>
+                )}
               </div>
             ) : null}
           </div>

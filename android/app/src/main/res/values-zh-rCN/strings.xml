@@ -399,7 +399,8 @@
     <string name="session_notice_response_failed">无法发送运行时响应。</string>
     <string name="session_interrupt_failed">无法中断这个会话。</string>
     <string name="session_approval_resolve_failed">无法处理审批。</string>
-    <string name="session_agent_working">%1$s 正在处理</string>
+    <string name="session_agent_working">%1$s 正在处理任务</string>
+    <string name="session_agent_working_elapsed">%1$s · 用时 %2$s…</string>
     <string name="session_agent_interrupting">正在中断 %1$s</string>
     <string name="session_agent_fallback">Agent</string>
     <string name="session_device_offline_placeholder">设备已离线，暂时不能聊天。</string>
@@ -453,6 +454,7 @@
     <string name="session_failed_send_action">查看发送失败的原因</string>
     <string name="session_failed_send_title">消息未发送</string>
     <string name="session_failed_send_body">%1$s\n\n删除只会移除这条未发送的消息，输入框里的内容不受影响。</string>
+    <string name="session_message_uncertain_detail">发送结果尚未确认。请检查会话是否已收到消息，避免重复发送。</string>
     <string name="session_show_less">收起</string>
     <string name="session_read_more">展开</string>
     <string name="session_copy_reply">复制回复</string>
