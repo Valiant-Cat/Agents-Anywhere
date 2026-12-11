@@ -533,7 +533,7 @@ process.stdin.on('end', () => process.exit(0));
   } finally { await packaged.shutdown(); }
 });
 
-test("macOS 补充常用工具路径、去重并过滤可移除宗卷 PATH", (t) => {
+test("macOS 补充常用工具路径、去重并过滤可移除宗卷 PATH", { skip: process.platform !== "darwin" }, (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
   Object.defineProperty(process, "platform", { ...descriptor, value: "darwin" });
   const originalPath = process.env.PATH;
