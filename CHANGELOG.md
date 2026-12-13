@@ -10,6 +10,10 @@
 
 - 修复 macOS 桌面端启动和 Codex 发现时执行 shell 初始化脚本或扫描 `/Volumes/*` PATH 而触发「访问可移除宗卷」授权的问题；不再自动导入 shell 配置中的环境变量，非标准工具路径需在运行时配置中指定。（[043f6512](https://github.com/Valiant-Cat/Agents-Anywhere/commit/043f6512)）
 
+### Codex 与 Claude
+
+- 修复旧版系统 Codex 与 Connector 协议不兼容时，手机端打开会话报 `paginated_threads is not supported yet`、历史不显示且消息无法发送的问题；Connector 会自动使用随附的兼容版本，并在接口不支持时从本机历史恢复时间线。
+
 ### Web 与 Desktop 界面
 
 - 用户消息不再在气泡底部显示发送状态文字；发送中、等待确认和发送失败只显示在气泡左侧，发送成功后自动隐藏；Agent 执行任务时显示本轮任务的实时用时。（[2004493f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2004493f)）

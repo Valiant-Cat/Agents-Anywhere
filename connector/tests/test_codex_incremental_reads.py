@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 from test_codex_runtime import FakeCodexClient, _config
 
+from connector.runtime_protocol import RuntimeInvalidRequestError
 from connector.runtimes.codex.runtime import CodexRuntime
 from connector.runtimes.codex.sdk.runtime_client import CodexThreadTurnsPage
 from connector.runtimes.codex.sessions import history_index as codex_history_index
@@ -31,9 +32,12 @@ class NativeHistory(FakeCodexClient):
             db.executescript("""
                 CREATE TABLE thread_history_projection_state (thread_id TEXT, next_rollout_byte_offset INTEGER);
                 CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT,
-                    error_json TEXT, started_at INTEGER, completed_at INTEGER, duration_ms INTEGER);
+                    error_json TEXT, started_at INTEGER, completed_at INTEGER, duration_ms INTEGER,
+                    first_user_item_id TEXT, final_agent_item_id TEXT, rollout_byte_offset INTEGER,
+                    rollout_end_ordinal INTEGER, rollout_end_byte_offset INTEGER, root_turn_id TEXT);
                 CREATE TABLE thread_items (thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER,
-                    updated_at_ordinal INTEGER, created_at_ms INTEGER, item_type TEXT);
+                    created_at_ms INTEGER, item_json TEXT NOT NULL, item_type TEXT NOT NULL DEFAULT '',
+                    updated_at_ordinal INTEGER NOT NULL DEFAULT 0, started_at_ms INTEGER, completed_at_ms INTEGER);
             """)
         self.turns = [self.turn(n) for n in range(count)]
         self.revisions = {}
@@ -55,11 +59,30 @@ class NativeHistory(FakeCodexClient):
             db.execute("DELETE FROM thread_history_projection_state")
             db.execute("INSERT INTO thread_history_projection_state VALUES (?, ?)", ("thread_1", self.path.stat().st_size))
             for n, turn in enumerate(self.turns):
-                db.execute("INSERT INTO thread_turns VALUES (?, ?, ?, ?, NULL, 1, 2, 1000)", ("thread_1", turn["id"], n * 100, turn["status"]))
+                db.execute(
+                    "INSERT INTO thread_turns "
+                    "(thread_id, turn_id, rollout_ordinal, status, started_at, "
+                    "completed_at, duration_ms, root_turn_id) "
+                    "VALUES (?, ?, ?, ?, 1, 2, 1000, ?)",
+                    ("thread_1", turn["id"], n * 100, turn["status"], turn["id"]),
+                )
                 for pos, item in enumerate(turn["items"]):
-                    db.execute("INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)", (
-                        "thread_1", turn["id"], item["id"], n * 100 + pos + 1,
-                        self.revisions.get(item["id"], n * 100 + pos + 1), 1, item["type"]))
+                    db.execute(
+                        "INSERT INTO thread_items "
+                        "(thread_id, turn_id, item_id, rollout_ordinal, "
+                        "created_at_ms, item_json, item_type, updated_at_ordinal, "
+                        "started_at_ms, completed_at_ms) "
+                        "VALUES (?, ?, ?, ?, 1, ?, ?, ?, 1, 2)",
+                        (
+                            "thread_1",
+                            turn["id"],
+                            item["id"],
+                            n * 100 + pos + 1,
+                            json.dumps(item),
+                            item["type"],
+                            self.revisions.get(item["id"], n * 100 + pos + 1),
+                        ),
+                    )
         self.ref = {"id": "thread_1", "path": str(self.path), "updatedAt": 1, "historyMode": "paginated"}
         self.results["thread/list"] = {"threads": [self.ref]}
         self.results["thread/read"] = {"thread": {**self.ref, "turns": self.turns}}
@@ -248,6 +271,42 @@ def test_unknown_or_stale_native_index_falls_back_to_full_rpc(tmp_path, problem)
         assert len(result.snapshot.items) == 5
         assert client.pages == []
         assert any(method == "thread/read" for method, _ in client.requests)
+    asyncio.run(run())
+
+
+def test_unsupported_paginated_history_read_uses_native_sqlite(tmp_path):
+    async def run():
+        client = NativeHistory(tmp_path / "native", count=3)
+        original_read = client.read_thread
+
+        async def read_thread(thread_id, include_turns=True):
+            if include_turns:
+                raise RuntimeInvalidRequestError(
+                    "Codex app-server does not support full thread history for this thread"
+                )
+            return await original_read(thread_id, include_turns=include_turns)
+
+        async def list_thread_turns_page(thread_id, cursor=None, limit=20):
+            raise RuntimeInvalidRequestError(
+                "Codex app-server does not support thread/turns/list"
+            )
+
+        client.read_thread = read_thread
+        client.list_thread_turns_page = list_thread_turns_page
+        runtime, _, _ = boot(tmp_path / "checkpoint.json", client)
+
+        result = await prepare(runtime)
+
+        assert result.snapshot is not None
+        assert result.snapshot.metadata == {
+            "source": "codex.thread_history.sqlite"
+        }
+        assert [
+            item.content["text"]
+            for item in result.snapshot.items
+            if item.type == "message" and item.role == "assistant"
+        ] == ["answer 0", "answer 1", "answer 2"]
+
     asyncio.run(run())
 
 

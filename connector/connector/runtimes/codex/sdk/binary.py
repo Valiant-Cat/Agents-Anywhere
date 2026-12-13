@@ -8,6 +8,8 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
+from importlib import metadata
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +20,10 @@ CodexRuntimeBinaryMode = Literal["prefer_system", "sdk_bundled"]
 CodexRuntimeBinarySource = Literal["configured", "system", "sdk_bundled"]
 
 LOGIN_SHELL_PATH_MARKER = "__AGENTS_ANYWHERE_PATH__"
+CODEX_VERSION_PATTERN = re.compile(
+    r"(?m)^codex(?:-cli)? (\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\s*$"
+)
+CODEX_VERSION_CORE_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +152,7 @@ def select_codex_runtime_binary(
     configured_path: str | None = None,
     model_gateway: bool = False,
 ) -> CodexRuntimeBinarySelection:
+    minimum_version = bundled_codex_version()
     candidate = configured_path
     if candidate is not None:
         candidate = (
@@ -160,7 +167,10 @@ def select_codex_runtime_binary(
 
     if candidate is not None:
         error = codex_version_error(
-            candidate, environment, model_gateway=model_gateway
+            candidate,
+            environment,
+            model_gateway=model_gateway,
+            minimum_version=minimum_version,
         )
         if error is None:
             return CodexRuntimeBinarySelection(
@@ -191,6 +201,7 @@ def codex_version_error(
     environment: Mapping[str, str],
     *,
     model_gateway: bool = False,
+    minimum_version: str | None = None,
 ) -> str | None:
     """Validate the executable with the same environment used by the SDK."""
     try:
@@ -212,17 +223,52 @@ def codex_version_error(
         return str(exc) or exc.__class__.__name__
     if result.returncode != 0:
         return f"exited with code {result.returncode}"
-    match = re.search(
-        r"(?m)^codex(?:-cli)? (\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\s*$", stdout
-    )
+    match = CODEX_VERSION_PATTERN.search(stdout)
     if match is None:
         return "missing or invalid Codex version output"
+    version = match.group(1)
+    if minimum_version is not None and codex_version_is_older(
+        version, minimum_version
+    ):
+        return (
+            f"Codex {version} is older than the Connector SDK "
+            f"{minimum_version}; use the bundled Codex or upgrade the system Codex"
+        )
     if model_gateway and codex_rejects_other_thread_providers(match.group(1)):
         return (
-            f"Codex {match.group(1)} cannot continue model gateway threads while "
+            f"Codex {version} cannot continue model gateway threads while "
             "another provider is the default; upgrade Codex past 0.167"
         )
     return None
+
+
+@lru_cache(maxsize=1)
+def bundled_codex_version() -> str | None:
+    """Return the app-server protocol version shipped with the Connector SDK."""
+
+    for package in ("openai-codex", "openai-codex-cli-bin"):
+        try:
+            version = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            continue
+        if CODEX_VERSION_CORE_PATTERN.match(version):
+            return version
+    return None
+
+
+def codex_version_is_older(candidate: str, minimum: str) -> bool:
+    candidate_core = _codex_version_core(candidate)
+    minimum_core = _codex_version_core(minimum)
+    if candidate_core is None or minimum_core is None:
+        return False
+    return candidate_core < minimum_core
+
+
+def _codex_version_core(version: str) -> tuple[int, int, int] | None:
+    match = CODEX_VERSION_CORE_PATTERN.match(version)
+    if match is None:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
 def codex_rejects_other_thread_providers(version: str) -> bool:

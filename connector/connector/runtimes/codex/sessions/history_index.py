@@ -227,6 +227,106 @@ def read_history_index(thread: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
 
 
+def read_native_thread_history(
+    thread: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Rebuild a full thread snapshot from Codex's read-only history projection.
+
+    Older app-servers can read paginated thread metadata but reject both
+    ``thread/turns/list`` and full-history ``thread/read``. The native
+    projection already contains the same turn and item payloads used by the
+    latest app-server, so it is a safe compatibility fallback when its source
+    offset is current.
+    """
+
+    native_source = _native_history_source(thread)
+    if native_source is None:
+        return None
+    source, thread_id, database_path = native_source
+    try:
+        # Connection's context manager commits but never closes the file.
+        with closing(
+            sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)
+        ) as database:
+            database.execute("BEGIN")
+            projection = database.execute(
+                "SELECT next_rollout_byte_offset "
+                "FROM thread_history_projection_state WHERE thread_id=?",
+                (thread_id,),
+            ).fetchone()
+            if projection is None or projection[0] != source["size"]:
+                return None
+            turn_rows = database.execute(
+                "SELECT turn_id, status, error_json, started_at, completed_at, "
+                "duration_ms, root_turn_id FROM thread_turns "
+                "WHERE thread_id=? ORDER BY rollout_ordinal",
+                (thread_id,),
+            ).fetchall()
+            item_rows = database.execute(
+                "SELECT turn_id, item_id, item_json, started_at_ms, completed_at_ms "
+                "FROM thread_items WHERE thread_id=? ORDER BY rollout_ordinal",
+                (thread_id,),
+            ).fetchall()
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+        return None
+    if source_signature(thread) != source:
+        return None
+
+    turns: list[dict[str, Any]] = []
+    turns_by_id: dict[str, dict[str, Any]] = {}
+    for (
+        turn_id,
+        status,
+        error_json,
+        started_at,
+        completed_at,
+        duration_ms,
+        root_turn_id,
+    ) in turn_rows:
+        if not isinstance(turn_id, str) or not isinstance(status, str):
+            return None
+        turn: dict[str, Any] = {"id": turn_id, "status": status, "items": []}
+        if isinstance(error_json, str):
+            error = _optional_json_object(error_json)
+            if error is not None:
+                turn["error"] = error
+        if isinstance(started_at, int):
+            turn["startedAt"] = started_at
+        if isinstance(completed_at, int):
+            turn["completedAt"] = completed_at
+        if isinstance(duration_ms, int):
+            turn["durationMs"] = duration_ms
+        if isinstance(root_turn_id, str) and root_turn_id:
+            turn["rootTurnId"] = root_turn_id
+        turns.append(turn)
+        turns_by_id[turn_id] = turn
+
+    for turn_id, item_id, item_json, started_at_ms, completed_at_ms in item_rows:
+        turn = turns_by_id.get(turn_id)
+        item = _optional_json_object(item_json)
+        if turn is None or item is None:
+            return None
+        if not isinstance(item.get("id"), str):
+            item["id"] = item_id
+        if isinstance(started_at_ms, int):
+            item["startedAtMs"] = started_at_ms
+        if isinstance(completed_at_ms, int):
+            item["completedAtMs"] = completed_at_ms
+        turn["items"].append(item)
+
+    return {"id": thread_id, "turns": turns}
+
+
+def _optional_json_object(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _native_history_source(
     thread: Mapping[str, Any],
 ) -> tuple[dict[str, Any], str, Path] | None:

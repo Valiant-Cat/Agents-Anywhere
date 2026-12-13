@@ -35,11 +35,15 @@ from connector.runtimes.codex.domain.pending_messages import (
 )
 from connector.runtimes.codex.domain.selections import selections_from_thread_state
 from connector.runtimes.codex.notifications.notices import CodexNoticeHandler
-from connector.runtimes.codex.sdk.runtime_client import CodexRuntimeClient
+from connector.runtimes.codex.sdk.runtime_client import (
+    CodexRuntimeClient,
+    CodexThreadReadResult,
+)
 from connector.runtimes.codex.sessions.history_index import (
     NativeThreadActivity,
     read_history_index,
     read_native_thread_activity,
+    read_native_thread_history,
     read_rollout_terminal_activity,
     source_signature,
     valid_read_state,
@@ -357,8 +361,14 @@ class CodexSessionReader:
         await self.ensure_started()
         thread = self._observed_threads.get(external_session_id)
         if thread is None:
-            result = await self.client.read_thread(external_session_id, include_turns=False)
-            thread = result.thread.model_dump(mode="json", by_alias=True) if isinstance(result.thread, Thread) else dict(result.thread)
+            try:
+                result = await self.client.read_thread(
+                    external_session_id,
+                    include_turns=False,
+                )
+            except RuntimeInvalidRequestError:
+                return None
+            thread = _thread_mapping(result.thread)
         index = await asyncer.asyncify(read_history_index)(thread)
         if index is None:
             return None
@@ -497,10 +507,18 @@ class CodexSessionReader:
             return {}
         await self.ensure_started()
         started_at = time.monotonic()
-        result = await self.client.read_thread(
-            thread_id=external_session_id,
-            include_turns=False,
-        )
+        try:
+            result = await self.client.read_thread(
+                thread_id=external_session_id,
+                include_turns=False,
+            )
+        except RuntimeInvalidRequestError:
+            thread_state = dict(
+                self._observed_threads.get(external_session_id) or {}
+            )
+            if not thread_state:
+                return {}
+            result = CodexThreadReadResult(thread=thread_state)
         if isinstance(result.thread, Thread):
             thread_state = thread_state_from_sdk_thread(result.thread)
             rollout_path: Any = result.thread.path
@@ -548,17 +566,47 @@ class CodexSessionReader:
         snapshot_source = "codex.thread/read"
         list_thread_turns = getattr(self.client, "list_thread_turns", None)
         if callable(list_thread_turns):
-            result = await self.client.read_thread(
-                thread_id=external_session_id,
-                include_turns=False,
+            try:
+                result = await self.client.read_thread(
+                    thread_id=external_session_id,
+                    include_turns=False,
+                )
+            except RuntimeInvalidRequestError:
+                observed = self._observed_threads.get(external_session_id)
+                if observed is None:
+                    return RuntimeTimelineSnapshot(
+                        session_id=session_id,
+                        external_session_id=external_session_id,
+                        runtime="codex",
+                        items=(),
+                        complete=False,
+                        metadata={"source": "codex.thread/read.unavailable"},
+                    )
+                result = CodexThreadReadResult(thread=observed)
+            self._observed_threads.setdefault(
+                external_session_id,
+                _thread_mapping(result.thread),
             )
             try:
                 turns_result = await list_thread_turns(external_session_id)
             except RuntimeInvalidRequestError:
-                result = await self.client.read_thread(
-                    thread_id=external_session_id,
-                    include_turns=True,
-                )
+                native_result = await self._native_thread_read_result(result)
+                if native_result is not None:
+                    result = native_result
+                    snapshot_source = "codex.thread_history.sqlite"
+                else:
+                    try:
+                        result = await self.client.read_thread(
+                            thread_id=external_session_id,
+                            include_turns=True,
+                        )
+                    except RuntimeInvalidRequestError:
+                        snapshot_source = "codex.thread/read.metadata-only"
+                        logger.warning(
+                            "codex full history unavailable; using thread metadata only "
+                            "thread_id={}",
+                            external_session_id,
+                        )
             else:
                 result = result.__class__(
                     thread=thread_with_raw_turns(
@@ -568,10 +616,45 @@ class CodexSessionReader:
                 )
                 snapshot_source = "codex.thread/turns/list"
         else:
-            result = await self.client.read_thread(
-                thread_id=external_session_id,
-                include_turns=True,
-            )
+            try:
+                result = await self.client.read_thread(
+                    thread_id=external_session_id,
+                    include_turns=True,
+                )
+            except RuntimeInvalidRequestError:
+                observed = self._observed_threads.get(external_session_id)
+                if observed is not None:
+                    result = CodexThreadReadResult(thread=observed)
+                else:
+                    try:
+                        result = await self.client.read_thread(
+                            thread_id=external_session_id,
+                            include_turns=False,
+                        )
+                    except RuntimeInvalidRequestError:
+                        return RuntimeTimelineSnapshot(
+                            session_id=session_id,
+                            external_session_id=external_session_id,
+                            runtime="codex",
+                            items=(),
+                            complete=False,
+                            metadata={"source": "codex.thread/read.unavailable"},
+                        )
+                native_result = await self._native_thread_read_result(result)
+                if native_result is not None:
+                    result = native_result
+                    snapshot_source = "codex.thread_history.sqlite"
+                else:
+                    snapshot_source = "codex.thread/read.metadata-only"
+                    logger.warning(
+                        "codex full history unavailable; using thread metadata only "
+                        "thread_id={}",
+                        external_session_id,
+                    )
+        self._observed_threads.setdefault(
+            external_session_id,
+            _thread_mapping(result.thread),
+        )
         read_elapsed_ms = (time.monotonic() - started_at) * 1000
         project_started_at = time.monotonic()
         if isinstance(result.thread, Thread) and self.timeline is not None:
@@ -627,6 +710,22 @@ class CodexSessionReader:
             items=items,
             complete=False,
             metadata={"source": snapshot_source},
+        )
+
+    async def _native_thread_read_result(
+        self,
+        result: CodexThreadReadResult,
+    ) -> CodexThreadReadResult | None:
+        native_history = await asyncer.asyncify(read_native_thread_history)(
+            _thread_mapping(result.thread)
+        )
+        if native_history is None:
+            return None
+        return CodexThreadReadResult(
+            thread=thread_with_raw_turns(
+                result.thread,
+                tuple(native_history.get("turns", ())),
+            )
         )
 
     async def refresh_async_input_notices(
@@ -756,6 +855,12 @@ def thread_state_from_sdk_thread(thread: Thread) -> dict[str, Any]:
     if effort is not None:
         state["reasoningEffort"] = getattr(effort, "value", effort)
     return state
+
+
+def _thread_mapping(thread: Thread | Mapping[str, Any]) -> dict[str, Any]:
+    if isinstance(thread, Thread):
+        return thread.model_dump(mode="json", by_alias=True)
+    return dict(thread)
 
 
 def thread_with_raw_turns(

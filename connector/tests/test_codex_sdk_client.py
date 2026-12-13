@@ -9,7 +9,7 @@ from types import SimpleNamespace, TracebackType
 from typing import Any, Self
 
 import pytest
-from openai_codex import InvalidRequestError
+from openai_codex import InvalidRequestError, MethodNotFoundError
 from openai_codex.generated.v2_all import (
     AgentMessageThreadItem,
     ContextCompactedNotification,
@@ -30,10 +30,17 @@ from openai_codex.models import (
     TurnCompletedNotification,
 )
 
-from connector.runtime_protocol import RuntimeConfig, RuntimeConflictError
+from connector.runtime_protocol import (
+    RuntimeConfig,
+    RuntimeConflictError,
+    RuntimeInvalidRequestError,
+)
 from connector.runtimes.codex.domain.input_requests import codex_input_request
 from connector.runtimes.codex.sdk import client as codex_sdk_client
-from connector.runtimes.codex.sdk.binary import LoginShellPathResult
+from connector.runtimes.codex.sdk.binary import (
+    LoginShellPathResult,
+    bundled_codex_version,
+)
 from connector.runtimes.codex.sdk.client import (
     CodexSdkClient,
     _create_sdk_client,
@@ -156,6 +163,30 @@ def test_codex_sdk_reads_full_thread_history_as_raw_mapping(
     asyncio.run(
         _test_codex_sdk_reads_full_thread_history_as_raw_mapping(include_turns)
     )
+
+
+def test_codex_sdk_normalizes_unsupported_paginated_full_history_read() -> None:
+    async def run() -> None:
+        native = _FakeLowLevelAsyncCodex()
+
+        async def request(method, params, *, response_model):
+            assert method == "thread/read"
+            assert params["includeTurns"] is True
+            raise MethodNotFoundError(
+                -32601,
+                "paginated_threads is not supported yet",
+            )
+
+        native.low_level.request = request
+        client = CodexSdkClient(native)
+
+        with pytest.raises(
+            RuntimeInvalidRequestError,
+            match="does not support full thread history",
+        ):
+            await client.read_thread("thread_1", include_turns=True)
+
+    asyncio.run(run())
 
 
 def test_codex_sdk_approval_mode_maps_platform_permission_modes() -> None:
@@ -415,8 +446,12 @@ def test_create_sdk_client_prefers_login_shell_codex_binary(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    version = bundled_codex_version() or "0.171.0"
     codex_bin = tmp_path / "codex"
-    codex_bin.write_text("#!/bin/sh\necho codex-cli 0.144.4\n", encoding="utf-8")
+    codex_bin.write_text(
+        f"#!/bin/sh\necho codex-cli {version}\n",
+        encoding="utf-8",
+    )
     codex_bin.chmod(0o755)
 
     def runtime_environment(
@@ -452,8 +487,12 @@ def test_create_sdk_client_prefers_login_shell_codex_binary(
 
 
 def test_create_sdk_client_prefers_configured_codex_binary(tmp_path: Path) -> None:
+    version = bundled_codex_version() or "0.171.0"
     codex_bin = tmp_path / "codex-custom"
-    codex_bin.write_text("#!/bin/sh\necho codex-cli 0.144.4\n", encoding="utf-8")
+    codex_bin.write_text(
+        f"#!/bin/sh\necho codex-cli {version}\n",
+        encoding="utf-8",
+    )
     codex_bin.chmod(0o755)
     config = RuntimeConfig(
         runtime="codex",

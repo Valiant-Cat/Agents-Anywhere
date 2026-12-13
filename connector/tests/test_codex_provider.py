@@ -27,6 +27,7 @@ from connector.runtimes.codex.runtime import CodexRuntime
 from connector.runtimes.codex.sdk.binary import (
     CodexRuntimeBinarySelection,
     LoginShellPathResult,
+    bundled_codex_version,
 )
 from connector.runtimes.codex.sdk.runtime_client import (
     CodexCompactResult,
@@ -334,8 +335,12 @@ def test_codex_provider_uses_configured_executable_path(tmp_path: Path) -> None:
 async def _test_codex_provider_uses_configured_executable_path(
     tmp_path: Path,
 ) -> None:
+    version = bundled_codex_version() or "0.171.0"
     codex_bin = tmp_path / "codex-custom"
-    codex_bin.write_text("#!/bin/sh\necho codex-cli 0.144.4\n", encoding="utf-8")
+    codex_bin.write_text(
+        f"#!/bin/sh\necho codex-cli {version}\n",
+        encoding="utf-8",
+    )
     codex_bin.chmod(0o755)
     provider = CodexProvider(sdk_checker=_available_sdk)
 

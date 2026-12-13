@@ -462,19 +462,27 @@ class CodexSdkClient:
         started_at = time.monotonic()
 
         async def read(client: Any) -> CodexThreadReadResult:
-            low_level_client = getattr(client, "_client", None)
-            request = getattr(low_level_client, "request", None)
-            if callable(request):
-                await ensure_codex_initialized(client)
-                result = await request(
-                    "thread/read",
-                    {"threadId": thread_id, "includeTurns": include_turns},
-                    response_model=CodexRawThreadReadResponse,
-                )
-                return CodexThreadReadResult(thread=result.thread)
-            thread = self._thread_handle(thread_id)
-            result = await thread.read(include_turns=include_turns)
-            return thread_read_result(result)
+            try:
+                low_level_client = getattr(client, "_client", None)
+                request = getattr(low_level_client, "request", None)
+                if callable(request):
+                    await ensure_codex_initialized(client)
+                    result = await request(
+                        "thread/read",
+                        {"threadId": thread_id, "includeTurns": include_turns},
+                        response_model=CodexRawThreadReadResponse,
+                    )
+                    return CodexThreadReadResult(thread=result.thread)
+                thread = self._thread_handle(thread_id)
+                result = await thread.read(include_turns=include_turns)
+                return thread_read_result(result)
+            except JsonRpcError as exc:
+                if not codex_method_unsupported(exc):
+                    raise
+                history = "full thread history" if include_turns else "thread metadata"
+                raise RuntimeInvalidRequestError(
+                    f"Codex app-server does not support {history} for this thread"
+                ) from exc
 
         projected = await self.call_read_with_recovery("thread/read", read)
         elapsed_ms = (time.monotonic() - started_at) * 1000
@@ -533,7 +541,9 @@ class CodexSdkClient:
                     params,
                     response_model=CodexThreadTurnsListResponse,
                 )
-            except MethodNotFoundError as exc:
+            except JsonRpcError as exc:
+                if not codex_method_unsupported(exc):
+                    raise
                 raise RuntimeInvalidRequestError(
                     "Codex app-server does not support thread/turns/list"
                 ) from exc
@@ -1745,8 +1755,10 @@ def codex_method_unsupported(exc: JsonRpcError) -> bool:
     if isinstance(exc, MethodNotFoundError):
         return True
     message = exc.message or ""
-    return exc.code == -32600 and (
-        "unknown variant" in message or "requires experimentalApi" in message
+    return (
+        exc.code == -32601
+        or exc.code == -32600
+        and ("unknown variant" in message or "requires experimentalApi" in message)
     )
 
 

@@ -11,6 +11,10 @@ import pytest
 from connector.runtimes.codex.sdk import binary
 
 
+def _bundled_version() -> str:
+    return binary.bundled_codex_version() or "0.171.0"
+
+
 def test_connector_cli_starts_without_unix_pwd_module() -> None:
     result = subprocess.run(
         [
@@ -70,9 +74,10 @@ def test_invalid_codex_falls_back_to_sdk(monkeypatch, configured, failure):
 @pytest.mark.parametrize("configured", [False, True])
 def test_valid_codex_is_used(monkeypatch, configured):
     monkeypatch.setattr(binary, "find_executable_on_path", lambda *_: "codex.exe")
+    version = _bundled_version()
 
     def run(command, **kwargs):
-        kwargs["stdout"].write(b"codex-cli 0.144.4\n")
+        kwargs["stdout"].write(f"codex-cli {version}\n".encode())
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(binary.subprocess, "run", run)
@@ -84,6 +89,28 @@ def test_valid_codex_is_used(monkeypatch, configured):
     )
     assert selection.source == ("configured" if configured else "system")
     assert selection.codex_bin == "codex.exe"
+
+
+def test_system_codex_older_than_connector_sdk_falls_back_to_bundled(
+    monkeypatch,
+):
+    monkeypatch.setattr(binary, "find_executable_on_path", lambda *_: "codex.exe")
+    monkeypatch.setattr(binary, "bundled_codex_version", lambda: "0.171.0")
+
+    def run(command, **kwargs):
+        kwargs["stdout"].write(b"codex-cli 0.153.4\n")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(binary.subprocess, "run", run)
+    selection = binary.select_codex_runtime_binary(
+        "prefer_system",
+        {},
+        binary.LoginShellPathResult(None, None),
+    )
+
+    assert selection.source == "sdk_bundled"
+    assert selection.codex_bin is None
+    assert "older than the Connector SDK 0.171.0" in selection.reason
 
 
 def test_version_probe_does_not_start_pipe_reader_threads(monkeypatch):
@@ -200,14 +227,15 @@ def test_windows_scripts_use_same_launcher_for_probe_and_sdk(
     monkeypatch.setattr("connector.launch._powershell_bin", lambda: str(powershell))
     environment = {"PATH": str(directory)}
     commands = []
+    version = _bundled_version()
 
     def run(command, **kwargs):
         commands.append(command)
         assert command[0] == str(powershell)
         assert kwargs["env"]["PATH"] == str(directory)
-        kwargs["stdout"].write(b"codex-cli 0.144.4\n")
+        kwargs["stdout"].write(f"codex-cli {version}\n".encode())
         return subprocess.CompletedProcess(
-            command, 0, stdout="codex-cli 0.144.4\n", stderr=""
+            command, 0, stdout=f"codex-cli {version}\n", stderr=""
         )
 
     monkeypatch.setattr(binary.subprocess, "run", run)
@@ -297,6 +325,7 @@ def test_gateway_avoids_codex_that_rejects_other_thread_providers(
     monkeypatch, model_gateway
 ):
     monkeypatch.setattr(binary, "find_executable_on_path", lambda *_: "codex.exe")
+    monkeypatch.setattr(binary, "bundled_codex_version", lambda: None)
 
     def run(command, **kwargs):
         kwargs["stdout"].write(b"codex-cli 0.167.0\n")
