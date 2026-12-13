@@ -12,7 +12,7 @@
 
 ### Codex 与 Claude
 
-- 修复旧版系统 Codex 与 Connector 协议不兼容时，手机端打开会话报 `paginated_threads is not supported yet`、历史不显示且消息无法发送的问题；Connector 会自动使用随附的兼容版本，并在接口不支持时从本机历史恢复时间线。
+- 修复旧版系统 Codex 与 Connector 协议不兼容时，手机端打开会话报 `paginated_threads is not supported yet`、历史不显示且消息无法发送的问题；Connector 会自动使用随附的兼容版本，并在接口不支持时从本机历史恢复时间线。（[3287c8d5](https://github.com/Valiant-Cat/Agents-Anywhere/commit/3287c8d5)）
 
 ### Web 与 Desktop 界面
 
