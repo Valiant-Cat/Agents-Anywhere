@@ -5,6 +5,7 @@ struct ServiceEntryView: View {
     @State private var showsPrivacyPolicy = false
     var onManualLogin: () -> Void = {}
     var onQRCodeLogin: () -> Void = {}
+    var onSelfHostedLogin: () -> Void = {}
 
     var body: some View {
         NavigationStack {
@@ -19,6 +20,14 @@ struct ServiceEntryView: View {
                     AuthGlassButton(String(localized: "Manual Login"), systemImage: "link") {
                         onManualLogin()
                     }
+
+                    Button(action: onSelfHostedLogin) {
+                        Text(String(localized: "Connect to your self-hosted instance"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .frame(maxWidth: 340)
 

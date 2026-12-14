@@ -2,11 +2,18 @@ import SwiftUI
 import UIKit
 
 struct ManualLoginView: View {
+    enum Entry: String, Identifiable {
+        case cloud
+        case selfHosted
+
+        var id: Self { self }
+    }
+
     let appState: AppState
+    let entry: Entry
+    let onDashboardRequested: () -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var oauthLogin = OAuthLoginCoordinator()
-    @State private var path: [ServerLoginRoute] = []
-    @State private var isClosing = false
     @State private var loginRequest: WebLoginRequest?
     @State private var statusMessage: String?
     @State private var alertMessage: String?
@@ -14,68 +21,44 @@ struct ManualLoginView: View {
 
     static let cloudServer = CloudDeployment.serverURL.absoluteString
 
-    var onDashboardRequested: () -> Void = {}
+    init(appState: AppState, entry: Entry, onDashboardRequested: @escaping () -> Void = {}) {
+        self.appState = appState
+        self.entry = entry
+        self.onDashboardRequested = onDashboardRequested
+        _loginRequest = State(initialValue: entry == .cloud ? WebLoginRequest(server: Self.cloudServer) : nil)
+    }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            AuthScreen(title: String(localized: "Manual Login"), onCancel: close) {
-                VStack(spacing: 16) {
-                    AuthPrimaryButton(
-                        title: String(localized: "Connect to Anywhere Cloud"),
-                        systemImage: "cloud",
-                        isLoading: isSigningIn,
-                        disabled: isSigningIn,
-                    ) {
-                        startSignIn(server: Self.cloudServer)
-                    }
-
-                    AuthGlassButton(String(localized: "Connect to your self-hosted instance"), systemImage: "server.rack") {
-                        statusMessage = nil
-                        path.append(.selfHosted)
-                    }
-                    .disabled(isSigningIn)
-
-                    loginStatus
-                }
-                .frame(maxWidth: 520)
-                .frame(maxWidth: .infinity)
-            }
-            .navigationDestination(for: ServerLoginRoute.self) { route in
-                switch route {
-                case .selfHosted:
-                    ServerAddressView(
-                        isSigningIn: isSigningIn,
-                        onCancel: close,
-                        onConnect: { startSignIn(server: $0) },
-                    ) {
+        NavigationStack {
+            switch entry {
+            case .cloud:
+                AuthScreen(title: String(localized: "Manual Login"), onCancel: close) {
+                    VStack(spacing: 16) {
+                        AuthPrimaryButton(
+                            title: String(localized: "Connect to Anywhere Cloud"),
+                            systemImage: "cloud",
+                            isLoading: isSigningIn,
+                            disabled: isSigningIn,
+                        ) {
+                            startSignIn(server: Self.cloudServer)
+                        }
                         loginStatus
                     }
-                case .success:
-                    AuthResultView(
-                        title: String(localized: "Login Success"),
-                        message: String(localized: "Your iPhone is signed in. Go to your dashboard to continue."),
-                        buttonTitle: String(localized: "Go to Dashboard"),
-                        buttonSystemImage: "arrow.right",
-                        symbolName: "checkmark.circle.fill",
-                        symbolColor: .green,
-                        isLoading: isClosing,
-                    ) {
-                        guard !isClosing else { return }
-                        isClosing = true
-                        onDashboardRequested()
-                    }
-                    .navigationBarBackButtonHidden(true)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                }
+            case .selfHosted:
+                ServerAddressView(
+                    isSigningIn: isSigningIn,
+                    onCancel: close,
+                    onConnect: { startSignIn(server: $0) },
+                ) {
+                    loginStatus
                 }
             }
         }
         .task(id: loginRequest?.id) {
             if let request = loginRequest { await signIn(request) }
-        }
-        .onChange(of: path) { previous, next in
-            if next.count < previous.count {
-                cancelSignIn()
-                statusMessage = nil
-            }
         }
         .onDisappear { cancelSignIn() }
         .alert(alertTitle, isPresented: Binding(
@@ -122,8 +105,7 @@ struct ManualLoginView: View {
     }
 
     private func signIn(_ request: WebLoginRequest) async {
-        // Snapshot the chosen server. Closing, going Back, or starting another
-        // attempt invalidates late results before they can open a browser.
+        // Closing or replacing the request invalidates late results.
         defer { if loginRequest?.id == request.id { loginRequest = nil } }
         guard let url = await appState.checkServer(request.server) else {
             guard isCurrent(request) else { return }
@@ -137,8 +119,12 @@ struct ManualLoginView: View {
             guard isCurrent(request) else { return }
             await appState.completeOAuthLogin(serverURL: url, token: token, showSignedInRoute: false)
             guard isCurrent(request) else { return }
-            if appState.authError == nil, appState.me != nil { path.append(.success) }
-            else { alertTitle = String(localized: "Sign In Failed"); alertMessage = appState.authError ?? String(localized: "The login could not be completed.") }
+            if appState.authError == nil, appState.me != nil {
+                onDashboardRequested()
+            } else {
+                alertTitle = String(localized: "Sign In Failed")
+                alertMessage = appState.authError ?? String(localized: "The login could not be completed.")
+            }
         } catch is CancellationError { }
         catch OAuthLoginError.cancelled {
             if isCurrent(request) { statusMessage = OAuthLoginError.cancelled.localizedDescription }
@@ -157,11 +143,6 @@ struct ManualLoginView: View {
 private struct WebLoginRequest {
     let id = UUID()
     let server: String
-}
-
-private enum ServerLoginRoute: Hashable {
-    case selfHosted
-    case success
 }
 
 private struct ServerAddressView<Status: View>: View {
@@ -215,7 +196,7 @@ private struct ServerAddressView<Status: View>: View {
 }
 
 #Preview {
-    ManualLoginView(appState: AppState())
+    ManualLoginView(appState: AppState(), entry: .selfHosted)
 }
 
 private struct UnderlinedTextField: View {

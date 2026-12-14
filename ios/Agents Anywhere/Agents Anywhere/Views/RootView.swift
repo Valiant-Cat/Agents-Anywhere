@@ -3,7 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    @State private var showingManualLogin = false
+    @State private var manualLoginEntry: ManualLoginView.Entry?
     @State private var showingQRCodeLogin = false
 
     var body: some View {
@@ -13,17 +13,18 @@ struct RootView: View {
                 Color(uiColor: .systemBackground)
             case .signedOut:
                 ServiceEntryView(
-                    onManualLogin: { showingManualLogin = true },
+                    onManualLogin: { manualLoginEntry = .cloud },
                     onQRCodeLogin: { showingQRCodeLogin = true },
+                    onSelfHostedLogin: { manualLoginEntry = .selfHosted },
                 )
             case .signedIn:
                 ChatShellView()
             }
         }
-        .sheet(isPresented: $showingManualLogin) {
-            ManualLoginView(appState: appState) {
+        .sheet(item: $manualLoginEntry) { entry in
+            ManualLoginView(appState: appState, entry: entry) {
                 appState.activateSignedInRoute()
-                showingManualLogin = false
+                manualLoginEntry = nil
             }
         }
         .sheet(isPresented: $showingQRCodeLogin) {
@@ -35,7 +36,7 @@ struct RootView: View {
         .announcementGate(
             server: appState.serverURL,
             route: appState.route,
-            blocked: showingManualLogin || showingQRCodeLogin
+            blocked: manualLoginEntry != nil || showingQRCodeLogin
         )
         .overlay(alignment: .top) {
             if appState.route == .signedIn, let error = appState.restoreConnectionError {
