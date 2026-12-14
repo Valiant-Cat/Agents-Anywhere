@@ -1340,10 +1340,16 @@ async def disable_takeover(
                     or not isinstance(result.get("result"), dict)
                     or result["result"].get("released") is not True
                 ):
+                    code = result.get("code") if isinstance(result, dict) else None
                     raise HTTPException(
                         status_code=409,
-                        detail=(result.get("message") if isinstance(result, dict) else None)
-                        or "Connector 未确认释放 Codex 会话，请升级 Connector 后重试。",
+                        detail=(
+                            "当前工作设备的 Connector 版本过旧，无法安全取消 Codex 接管。"
+                            "请升级 Connector 后重试。"
+                            if code in ("unknown_command", "unsupported")
+                            else (result.get("message") if isinstance(result, dict) else None)
+                            or "Connector 未确认释放 Codex 会话，请升级 Connector 后重试。"
+                        ),
                     )
             except BaseException:
                 async with timeline_write_buffer.session_fence(session_id):

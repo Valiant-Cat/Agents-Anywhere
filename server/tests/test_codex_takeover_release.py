@@ -56,7 +56,11 @@ async def test_disable_codex_takeover_requires_confirmed_release(monkeypatch, ou
             return {
                 "success": {"ok": True, "result": {"released": True}},
                 "busy": {"ok": False, "message": "会话忙碌"},
-                "legacy": {"ok": False, "code": "unsupported"},
+                "legacy": {
+                    "ok": False,
+                    "code": "unknown_command",
+                    "message": "Unknown Codex command: /release-codex-thread",
+                },
                 "malformed": {"ok": True, "result": {}},
             }[outcome]
 
@@ -70,8 +74,11 @@ async def test_disable_codex_takeover_requires_confirmed_release(monkeypatch, ou
             response = await sessions.disable_takeover(**kwargs)
             assert not response.session.takeover
         else:
-            with pytest.raises(HTTPException):
+            with pytest.raises(HTTPException) as raised:
                 await sessions.disable_takeover(**kwargs)
+            if outcome == "legacy":
+                assert "Connector 版本过旧" in raised.value.detail
+                assert "release-codex-thread" not in raised.value.detail
         assert (await store.get_session(session.id)).takeover is (outcome != "success")
         assert calls == ([] if outcome == "offline" else ["session.command.execute"])
     finally:
