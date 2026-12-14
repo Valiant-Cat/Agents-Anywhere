@@ -125,7 +125,8 @@ struct ChatComposer: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.mini)
-            .tint(AppTheme.primaryControlBackground(colorScheme))
+            // Keep the white thumb distinct from the track in dark mode.
+            .tint(.green)
             .accessibilityLabel(String(localized: "接管会话"))
             .accessibilityIdentifier("chat.composer.takeover")
             Text(String(localized: "接管"))
