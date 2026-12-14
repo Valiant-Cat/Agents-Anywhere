@@ -60,19 +60,27 @@ private struct ChatMarkdownImage: View {
                 retry += 1
             }
         } label: {
-            ZStack {
-                Color(uiColor: .secondarySystemBackground)
+            Group {
                 if let attachment {
                     attachment.body
-                } else if failed {
-                    Label(String(localized: "轻点重试预览"), appSymbol: "arrow.clockwise")
-                        .font(.caption).foregroundStyle(.secondary).padding(12)
+                        .clipShape(.rect(cornerRadius: 16))
+                        .contentShape(.rect(cornerRadius: 16))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 } else {
-                    ProgressView().progressViewStyle(.circular)
+                    ZStack {
+                        Color(uiColor: .secondarySystemBackground)
+                        if failed {
+                            Label(String(localized: "轻点重试预览"), appSymbol: "arrow.clockwise")
+                                .font(.caption).foregroundStyle(.secondary).padding(12)
+                        } else {
+                            ProgressView().progressViewStyle(.circular)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(.rect(cornerRadius: 16))
+                    .contentShape(.rect(cornerRadius: 16))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(.rect(cornerRadius: 16)).contentShape(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(description.isEmpty ? String(localized: "查看图片") : description)

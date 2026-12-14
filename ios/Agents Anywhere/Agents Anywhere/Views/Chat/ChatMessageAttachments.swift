@@ -50,19 +50,22 @@ private struct ChatMessageImage: View {
             if failed && image == nil { failed = false; retry += 1 }
             else { onOpen(file.content) }
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(.quaternary.opacity(0.6))
-                if let image {
+            Group {
+                if let image, image.size.width > 0, image.size.height > 0 {
                     Image(uiImage: image).resizable().scaledToFit()
-                } else if failed {
-                    Label(String(localized: "轻点重试预览"), appSymbol: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: 320, maxHeight: 280)
                 } else {
-                    ProgressView().progressViewStyle(.circular)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16).fill(.quaternary.opacity(0.6))
+                        if failed {
+                            Label(String(localized: "轻点重试预览"), appSymbol: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView().progressViewStyle(.circular)
+                        }
+                    }
+                    .aspectRatio(4.0 / 3.0, contentMode: .fit).frame(maxWidth: 320)
                 }
             }
-            // Fixed preview footprint: decoding or switching from local bytes
-            // to a remote thumbnail cannot move the surrounding conversation.
-            .aspectRatio(4.0 / 3.0, contentMode: .fit).frame(maxWidth: 320)
             .clipShape(.rect(cornerRadius: 16))
             .contentShape(.rect(cornerRadius: 16))
         }
