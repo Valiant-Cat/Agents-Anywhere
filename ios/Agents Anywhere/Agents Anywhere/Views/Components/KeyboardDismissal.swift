@@ -3,6 +3,17 @@ import SwiftUI
 import UIKit
 
 extension View {
+    /// Only the background takes the tap, leaving foreground controls and scrolling alone.
+    func dismissComposerOnBackgroundTap(_ draft: ComposerDraft) -> some View {
+        background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { draft.isFocused = false }
+                .allowsHitTesting(draft.isFocused)
+                .accessibilityHidden(true)
+        }
+    }
+
     /// Dismiss the keyboard after a tap outside an editor. A drag is not a tap,
     /// so scrolling keeps the keyboard and its marked-text state intact.
     func dismissKeyboardOnTapOutside() -> some View {

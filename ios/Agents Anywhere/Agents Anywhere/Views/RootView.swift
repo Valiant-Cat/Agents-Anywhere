@@ -17,6 +17,7 @@ struct RootView: View {
                     onQRCodeLogin: { showingQRCodeLogin = true },
                     onSelfHostedLogin: { manualLoginEntry = .selfHosted },
                 )
+                .dismissKeyboardOnTapOutside()
             case .signedIn:
                 ChatShellView()
             }
@@ -57,7 +58,6 @@ struct RootView: View {
         }
         .tint(AppTheme.primaryText(colorScheme))
         .background(AppTheme.appBackground(colorScheme))
-        .dismissKeyboardOnTapOutside()
     }
 
     private func retryServerConnection() {

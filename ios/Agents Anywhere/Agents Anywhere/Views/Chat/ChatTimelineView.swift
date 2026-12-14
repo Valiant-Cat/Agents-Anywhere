@@ -53,10 +53,12 @@ struct ChatTimelineView: View {
                     onOlderPromptVisibility: { olderPromptVisible = $0 },
                     onTailVisibility: { region, visible in scrolling.tailVisibilityChanged(region, visible: visible) })
                     .equatable()
+                    .dismissComposerOnBackgroundTap(model.session.composer)
                     .background { ChatPageScrollEdge() }
             }
             .scrollPosition($position)
             .scrollDismissesKeyboard(.never)
+            .dismissComposerOnBackgroundTap(model.session.composer)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .top)

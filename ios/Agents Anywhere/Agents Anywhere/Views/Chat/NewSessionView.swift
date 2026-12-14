@@ -41,9 +41,11 @@ struct NewSessionView: View, Equatable {
                         .padding(24)
                         .frame(maxWidth: 760)
                         .frame(maxWidth: .infinity)
+                        .dismissComposerOnBackgroundTap(model.draft)
                         .background { ChatPageScrollEdge() }
                 }
                 .scrollDismissesKeyboard(.never)
+                .dismissComposerOnBackgroundTap(model.draft)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .refreshable { await refresh() }
             }
