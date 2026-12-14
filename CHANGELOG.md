@@ -2,6 +2,26 @@
 
 按版本记录用户能感知到的变化，最新版本在最前，每项一句话。接口变化、各端最低配套版本、数据库迁移和安装包记录见各版本的[发布说明](docs/releases/)。
 
+## 未发布
+
+## 2.2.0.14（2026-12-14）
+
+[自部署发布说明](docs/releases/2.2.0.14.md)
+
+### 升级须知
+
+- 工作设备上的旧 Connector 不支持取消 Codex 接管时，请更新 Desktop 或独立 Connector，重新连接后再试。（[f508293d](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f508293d)）
+
+### Codex 与 Claude
+
+- 取消 Codex 接管遇到旧 Connector 时不再显示内部命令错误，而是提示升级 Connector；接管状态保持原样，不会误报已取消。（[f508293d](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f508293d)）
+- 修复旧版 Codex 导致会话历史无法加载的问题。（[3287c8d5](https://github.com/Valiant-Cat/Agents-Anywhere/commit/3287c8d5)）
+
+### iOS
+
+- 修复深色模式下接管开关开启时显示成纯白胶囊的问题，滑块与轨道现在清晰可辨。（[2ca561a3](https://github.com/Valiant-Cat/Agents-Anywhere/commit/2ca561a3)）
+- 修复打开会话时中间空白、Composer 随后才出现的问题；执行任务的状态和实时用时改为 Composer 上方的独立状态，不再混入消息时间线。（[29a96f29](https://github.com/Valiant-Cat/Agents-Anywhere/commit/29a96f29)）
+
 ## 2.2.0.13（2026-12-12）
 
 [自部署发布说明](docs/releases/2.2.0.13.md)
