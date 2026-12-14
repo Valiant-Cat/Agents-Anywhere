@@ -107,6 +107,24 @@ import Testing
         #expect(chat.headerStatus == .waitingForResponse)
     }
 
+    @Test func activeElapsedUsesLatestUserMessageOnlyWhileRunning() throws {
+        let chat = makeChat()
+        defer { chat.repository.reset() }
+        var older = try itemObject(id: "user-old", order: 1, text: "Older", clientID: "old")
+        older["createdAt"] = "2026-09-05T11:55:00Z"
+        let reply = try itemObject(id: "reply", order: 2, text: "Reply")
+        var latest = try itemObject(id: "user-latest", order: 3, text: "Latest", clientID: "new")
+        latest["createdAt"] = "2026-09-05T12:05:00Z"
+        let items = [older, reply, latest]
+
+        try update(chat, status: .running, items: items)
+        #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:05:00Z"))
+        #expect(chat.sendingPlaceholder == "\(chat.agentName) 正在处理任务…")
+        try update(chat, status: .waiting, items: items)
+        #expect(chat.activeTaskStartedAt == nil)
+        #expect(chat.sendingPlaceholder == "等待 \(chat.agentName) 回应…")
+    }
+
     @Test func pendingBubbleDoesNotRepeatDeliveryStatusAboveComposer() {
         let chat = makeChat()
         defer { chat.repository.reset() }
@@ -150,7 +168,8 @@ import Testing
     private func update(_ chat: SessionChatModel, status: V2RuntimeStatus, fresh: Bool = true,
         networkOffline: Bool = false, deviceOffline: Bool = false,
         connection: V2SessionConnectionState = .connected, failure: V2ClientFailure? = nil, reason: String? = nil,
-        runtimeName: String? = nil, runtimeType: String? = nil) throws {
+        runtimeName: String? = nil, runtimeType: String? = nil,
+        items: [[String: Any]]? = nil) throws {
         var raw = try fixtureObject("snapshot")
         var state = raw["state"] as! [String: Any]
         state["status"] = status.rawValue
@@ -161,6 +180,11 @@ import Testing
         if let runtimeName { meta["runtimeName"] = runtimeName }
         if let runtimeType { meta["runtimeTypeDisplayName"] = runtimeType }
         raw["session"] = meta
+        if let items {
+            var timeline = raw["timeline"] as! [String: Any]
+            timeline["items"] = items
+            raw["timeline"] = timeline
+        }
         var data = V2SessionData(snapshot: try decode(raw))
         data.liveStateIsFresh = fresh
         data.notices = []

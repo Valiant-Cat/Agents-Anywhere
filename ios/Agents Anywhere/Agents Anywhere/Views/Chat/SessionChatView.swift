@@ -68,54 +68,10 @@ struct SessionChatView: View, Equatable {
                         }.allowsHitTesting(false)
                     }
                 }
-                .overlay { if !model.isOpeningReady { openingMask } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    VStack(spacing: 0) {
-                        SessionInteractionDock(chat: model,
-                            onShowAll: { expandedNoticeID = $0; sheet = .notices })
-                            .traceChatLayout("interaction-dock")
-                        // 暂不展示 AA 持有会话时的状态卡片，保留状态和操作逻辑。
-                        if session.runtime.state?.metadata["nativeHistory"] == .bool(true)
-                            && !session.runtime.allows("session.close") {
-                            nativeHistoryControls
-                        }
-                        if session.runtime.state?.metadata["nativeHistory"] != .bool(true)
-                            && (canContinueNativeHistory || model.hasNativeRecovery) {
-                            agentRecoveryControls
-                        }
-                        if let target = model.planReviewTarget {
-                            SessionPlanReviewPanel(chat: model, target: target.state)
-                                .id("\(target.state.epoch):\(target.id):\(target.state.review?.planId ?? ""):\(target.state.review?.planRevision ?? 0):\(target.state.review?.contentHash ?? "")")
-                        }
-                        SessionGoalPanel(chat:model)
-                        SessionMessageQueuePanel(chat: model)
-                        ChatComposerDock(draft: session.composer, settings: model.settings,
-                            maximumEditorHeight: min(160, max(72, geometry.size.height * 0.30)), controls: controls,
-                            canSend: session.canSend || session.queueMode || ((model.goalMode || session.composer.text.hasPrefix("/goal")) && session.runtime.allows("session.goal")) || (V2PlanningCommand.parse(session.composer.text) != nil && session.runtime.allows("session.planning")), canAttach: model.canAttach,
-                            canSelectModel: session.runtime.allows("catalog.model"),
-                            canSelectPermission: session.runtime.allows("catalog.permission"),
-                            isStreaming: model.isRunning, canStop: session.runtime.allows("session.interrupt"),
-                            isBusy: model.isWorking || !model.isOpeningReady, placeholder: requiresTakeover ? String(localized: "请先接管")
-                                : session.queueMode && model.isRunning ? String(localized: "Agent 运行中，点发送排队，任务结束后自动发送")
-                                : String(localized: "询问 Agents"),
-                            isLoadingSettings: model.isLoadingSettings,
-                            settingsError: model.settingsError, sessionChat: model,
-                            takeoverBusy: takeoverBusy, onTakeoverChange: { pendingTakeover = $0 },
-                            onSend: model.send, onStop: model.interrupt, onLoadSettings: model.loadSettings,
-                            onApplySettings: model.applySettings, applyError: { model.settingsError },
-                            onDraftChange: { model.repository.draftDidChange(sessionID: model.session.id) },
-                            queueMode: session.queueMode, alternativeDeliveries: model.alternativeDeliveries,
-                            onSendWith: { await model.send($0, delivery: $1) })
-                            .traceChatLayout("composer-dock")
-                            .frame(height: model.planReviewTarget == nil ? nil : 0)
-                            .clipped()
-                            .allowsHitTesting(model.planReviewTarget == nil)
-                            .accessibilityHidden(model.planReviewTarget != nil)
-                            .onChange(of: model.planReviewTarget?.id, initial: true) { _, target in
-                                if target != nil { session.composer.isFocused = false }
-                            }
+                    if model.isOpeningReady {
+                        sessionDock(availableHeight: geometry.size.height)
                     }
-                    .frame(maxWidth: ChatControlMetrics.maximumContentWidth).frame(maxWidth: .infinity)
                     // Native safe-area layout owns both the visible scroll
                     // region and the dock's space; do not add a second margin.
                 }
@@ -133,6 +89,10 @@ struct SessionChatView: View, Equatable {
                         }
                     }.padding(.top, 8)
                 }
+                // The opening state owns the entire detail surface. Mounting
+                // the dock at the same time prevents an empty middle from
+                // appearing before the composer and timeline settle together.
+                .overlay { if !model.isOpeningReady { openingMask } }
         }
         .modifier(ChatPageToolbar(title: session.metadata?.title ?? String(localized: "会话"),
             subtitle: [session.metadata?.runtimeName ?? session.metadata?.runtime ?? String(localized: "Agent"),
@@ -227,6 +187,58 @@ struct SessionChatView: View, Equatable {
         .onChange(of: model.openingError, initial: true) { _, message in
             toasts.update(source: "opening", failure: message.map { V2ClientFailure(kind: .unavailable, message: $0) })
         }
+    }
+
+    private func sessionDock(availableHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            SessionInteractionDock(chat: model,
+                onShowAll: { expandedNoticeID = $0; sheet = .notices })
+                .traceChatLayout("interaction-dock")
+            // 暂不展示 AA 持有会话时的状态卡片，保留状态和操作逻辑。
+            if session.runtime.state?.metadata["nativeHistory"] == .bool(true)
+                && !session.runtime.allows("session.close") {
+                nativeHistoryControls
+            }
+            if session.runtime.state?.metadata["nativeHistory"] != .bool(true)
+                && (canContinueNativeHistory || model.hasNativeRecovery) {
+                agentRecoveryControls
+            }
+            if let target = model.planReviewTarget {
+                SessionPlanReviewPanel(chat: model, target: target.state)
+                    .id("\(target.state.epoch):\(target.id):\(target.state.review?.planId ?? ""):\(target.state.review?.planRevision ?? 0):\(target.state.review?.contentHash ?? "")")
+            }
+            SessionGoalPanel(chat:model)
+            SessionMessageQueuePanel(chat: model)
+            if model.planReviewTarget == nil {
+                SessionRuntimeActivityView(chat: model)
+            }
+            ChatComposerDock(draft: session.composer, settings: model.settings,
+                maximumEditorHeight: min(160, max(72, availableHeight * 0.30)), controls: controls,
+                canSend: session.canSend || session.queueMode || ((model.goalMode || session.composer.text.hasPrefix("/goal")) && session.runtime.allows("session.goal")) || (V2PlanningCommand.parse(session.composer.text) != nil && session.runtime.allows("session.planning")), canAttach: model.canAttach,
+                canSelectModel: session.runtime.allows("catalog.model"),
+                canSelectPermission: session.runtime.allows("catalog.permission"),
+                isStreaming: model.isRunning, canStop: session.runtime.allows("session.interrupt"),
+                isBusy: model.isWorking, placeholder: requiresTakeover ? String(localized: "请先接管")
+                    : session.queueMode && model.isRunning ? String(localized: "Agent 运行中，点发送排队，任务结束后自动发送")
+                    : String(localized: "询问 Agents"),
+                isLoadingSettings: model.isLoadingSettings,
+                settingsError: model.settingsError, sessionChat: model,
+                takeoverBusy: takeoverBusy, onTakeoverChange: { pendingTakeover = $0 },
+                onSend: model.send, onStop: model.interrupt, onLoadSettings: model.loadSettings,
+                onApplySettings: model.applySettings, applyError: { model.settingsError },
+                onDraftChange: { model.repository.draftDidChange(sessionID: model.session.id) },
+                queueMode: session.queueMode, alternativeDeliveries: model.alternativeDeliveries,
+                onSendWith: { await model.send($0, delivery: $1) })
+                .traceChatLayout("composer-dock")
+                .frame(height: model.planReviewTarget == nil ? nil : 0)
+                .clipped()
+                .allowsHitTesting(model.planReviewTarget == nil)
+                .accessibilityHidden(model.planReviewTarget != nil)
+                .onChange(of: model.planReviewTarget?.id, initial: true) { _, target in
+                    if target != nil { session.composer.isFocused = false }
+                }
+        }
+        .frame(maxWidth: ChatControlMetrics.maximumContentWidth).frame(maxWidth: .infinity)
     }
 
     private var nativeHistoryControls: some View {

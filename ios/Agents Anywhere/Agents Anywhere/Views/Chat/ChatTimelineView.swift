@@ -427,19 +427,10 @@ private struct ChatTimelineContent: View, Equatable {
                 .disabled(model.session.isLoadingHistory || isLoadingLatest || isLoadingOlder)
                 .onScrollVisibilityChange { onPromptVisibility($0) }
             }
-            // Constant breathing room: status text and card counts cannot
-            // change this spacer or create a spurious follow request.
-            Group {
-                if let startedAt = model.activeTaskStartedAt {
-                    RuntimeElapsedStatus(runtime: model.agentName, startedAt: startedAt)
-                } else if let text = model.sendingPlaceholder {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                } else { Color.clear }
-            }.frame(height: 32)
+            // Constant breathing room and scroll probes. Live runtime activity
+            // sits above the composer so it cannot read as another timeline row.
+            Color.clear
+                .frame(height: 32)
                 .traceChatLayout("tail-spacer")
                 .overlay(alignment: .bottom) {
                     Color.clear.frame(height: 96)
@@ -464,39 +455,6 @@ private struct ChatTimelineContent: View, Equatable {
             status: PlanTimeline.status(model.session.planning, plan), onRead: { planReader = $0 })
     }
 
-}
-
-private struct RuntimeElapsedStatus: View {
-    let runtime: String
-    let startedAt: Date
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(String(localized: "\(runtime) 正在处理任务…"))
-                    .lineLimit(1)
-                Text("·").foregroundStyle(.tertiary)
-                Text(String(localized: "用时")).foregroundStyle(.tertiary)
-                Text(elapsedClock(context.date.timeIntervalSince(startedAt)))
-                    .monospacedDigit()
-                Spacer(minLength: 0)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func elapsedClock(_ interval: TimeInterval) -> String {
-        let total = max(0, Int(interval))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
-            : String(format: "%d:%02d", minutes, seconds)
-    }
 }
 
 private extension TimelineViewport {

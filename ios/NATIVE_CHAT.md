@@ -66,13 +66,16 @@ Semantic error and availability colors remain separate from the primary color.
   probes and actual column widths have separate measurements. Real iPad resizing
   reflows immediately, and Dynamic Type/display scale/direction changes reset the
   cache. Authoritative replacements reset the enclosing layout generation.
-- Opening a session immediately displays one persistent loading indicator in
-  the detail column. History loading and timeline mounting wait for the sidebar
-  animation's completion and another 120 ms; a new selection cancels the pending
-  start. This includes previously cached sessions: the model initializer does
-  not project cached rows, and a lazy `StateObject` lifetime holder prevents
-  parent updates from constructing and discarding another chat model. Cached
-  preparation still reads the repository without requesting history again.
+- Opening a session immediately displays one persistent loading surface over
+  the entire detail, including the composer area. History loading and timeline
+  mounting wait for the sidebar animation's completion and another 120 ms; a
+  new selection cancels the pending start. The timeline, composer and transient
+  dock mount together when the opening projection is ready, so the page cannot
+  show an empty middle before a separate composer appears. This includes
+  previously cached sessions: the model initializer does not project cached
+  rows, and a lazy `StateObject` lifetime holder prevents parent updates from
+  constructing and discarding another chat model. Cached preparation still
+  reads the repository without requesting history again.
   A sidebar gesture after loading starts does not restart the connection.
   Opening retains only the latest 100 timeline records, including cached visits.
   Older records are loaded explicitly in 100-record pages and accumulate during
@@ -212,10 +215,11 @@ Semantic error and availability colors remain separate from the primary color.
   There is no custom top `safeAreaBar`, measured header height or compensating
   toast offset. Network failures
   take precedence over cached runtime status; malformed data remains an error
-  toast rather than being mislabeled as offline. Sending/waiting/running feedback
-  uses a spinner in the existing fixed 32-point timeline tail slot. That slot
-  remains the same height when idle, so feedback does not move the scroll anchor.
-  There is no first-token thinking label or phantom empty attachment gap.
+  toast rather than being mislabeled as offline. The existing 32-point timeline
+  tail stays as invisible scroll breathing room and visibility geometry.
+  Sending/waiting/running feedback renders above the composer, outside the
+  scroll content, so it cannot read as a timeline record. There is no
+  first-token thinking label or phantom empty attachment gap.
   A right-hand glass button group contains Files and a details menu; Files opens
   the shared file manager and is not duplicated in the menu. New Session remains
   in the sidebar. The sidebar header contains the wordmark, with no search button,
