@@ -66,29 +66,36 @@ Semantic error and availability colors remain separate from the primary color.
   probes and actual column widths have separate measurements. Real iPad resizing
   reflows immediately, and Dynamic Type/display scale/direction changes reset the
   cache. Authoritative replacements reset the enclosing layout generation.
-- Opening a session immediately displays one persistent loading surface over
-  the entire detail, including the composer area. History loading and timeline
-  mounting wait for the sidebar animation's completion and another 120 ms; a
-  new selection cancels the pending start. The timeline, composer and transient
-  dock mount together when the opening projection is ready, so the page cannot
-  show an empty middle before a separate composer appears. This includes
-  previously cached sessions: the model initializer does not project cached
-  rows, and a lazy `StateObject` lifetime holder prevents parent updates from
-  constructing and discarding another chat model. Cached preparation still
-  reads the repository without requesting history again.
+- Opening a session shows a theme-adaptive message skeleton, or an inline retry
+  after a cold-open failure, until the first timeline snapshot is ready. History
+  loading and projection still wait for the sidebar animation's completion and
+  another 120 ms; a new selection cancels the pending start, and a `StateObject`
+  lifetime holder prevents parent updates from constructing and discarding
+  another chat model. Cached sessions restore their latest 100-record page first
+  and publish it immediately while the network refresh runs; the toolbar shows
+  “正在同步会话状态…” until that refresh settles. A failed refresh keeps cached
+  history visible instead of replacing it. The timeline, composer and transient
+  dock mount together only once a snapshot is ready, so no empty middle appears
+  before the composer and no scroll view can leak through the bottom safe area
+  beneath a loading layer.
   A sidebar gesture after loading starts does not restart the connection.
   Opening retains only the latest 100 timeline records, including cached visits.
   Older records are loaded explicitly in 100-record pages and accumulate during
   that visit. Reopening trims the window again and preserves the older-history
   flag; recovery updates cannot reinsert rows before its pagination boundary.
-  Opening reveals the window when the initial projection is
-  ready, and animates to the native bottom edge. It never pages backward to
-  find a user message. Spinner dismissal and the batch presentation clock do not wait
-  for scroll/layout acknowledgements; there is no frozen opening snapshot or
-  positioning retry loop. Network failures still offer Retry.
+  Opening reveals the window when the initial projection is ready, with the
+  scroll view's initial offset anchored directly to the native bottom edge. It
+  therefore neither pages backward to find a user message nor animates through
+  the timeline from the oldest row. Later following corrections still request
+  the bottom edge through `TimelineScrollState`. The batch presentation clock
+  does not wait for scroll/layout acknowledgements; there is no frozen opening
+  snapshot or positioning retry loop. Cold-open network failures still offer
+  Retry, while cached history stays readable.
 - `TimelineScrollState` owns three navigation modes: reading, following and
-  returning. Opening, sending, accepted responses and the bottom pill all request
-  the same return operation. SwiftUI resolves the bottom edge in its own inset
+  returning. Opening starts in following (or reading with an existing
+  interaction) without a return animation; later layout corrections, sending,
+  accepted responses and the bottom pill all request the same return operation.
+  SwiftUI resolves the bottom edge in its own inset
   coordinate system; completion releases the target so it cannot keep pulling
   later manual reading back down. Command IDs stop interrupted/old completions
   from releasing a newer target. Layout changes are
@@ -204,7 +211,11 @@ Semantic error and availability colors remain separate from the primary color.
   centered; error indicators below the session toolbar align to the leading
   edge. The subtitle stays one line
   tall, including while syncing or idle, so status changes cannot resize the
-  timeline. The device ID is used when its name is not yet available. The sidebar
+  timeline. While connecting, reconnecting, syncing or showing another transient
+  status, that line shows the indicator and status text instead of the
+  Agent/device subtitle so narrow toolbars cannot truncate the state; recovering
+  restores the Agent/device subtitle. The device ID is used when its name is not
+  yet available. The sidebar
   action uses the same Lucide PanelLeft icon as Web. Toolbar items get their
   spacing, hit regions, glass grouping and scroll-edge treatment from the system;
   on Catalyst, `ChatPageScrollEdge` registers each page's primary scroll view

@@ -54,11 +54,17 @@ struct SessionChatView: View, Equatable {
     var body: some View {
         GeometryReader { geometry in
             Group {
-                if hasStartedLoading {
+                // Keep the timeline out of the hierarchy until its first
+                // snapshot is ready. An overlay cannot reliably cover the
+                // bottom safe area when an empty or cached scroll view sits
+                // underneath it.
+                if model.isOpeningReady {
                     ChatTimelineView(model: model,
                         onAttachment: openAttachment, onFile: openFile)
                 } else {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    SessionChatOpeningView(error: model.openingError) {
+                        Task { await model.prepareOpening() }
+                    }
                 }
             }
                 .overlay {
@@ -79,20 +85,16 @@ struct SessionChatView: View, Equatable {
                     VStack(alignment: .leading, spacing: 4) {
                         // Metadata can arrive after history. Transient controls
                         // float below the header instead of resizing its inset.
-                        if requiresTakeover {
+                        if model.isOpeningReady && requiresTakeover {
                             takeoverPill.frame(maxWidth: .infinity, alignment: .center)
                         }
                         ChatErrorToasts(store: toasts, isRetrying: session.isLoading, onRetry: { _ in await session.refresh() })
-                        if let success = model.commandSuccess {
+                        if model.isOpeningReady, let success = model.commandSuccess {
                             CommandSuccessToast(feedback: success) { model.commandSuccess = nil }
                                 .frame(maxWidth: .infinity, alignment: .center)
                         }
                     }.padding(.top, 8)
                 }
-                // The opening state owns the entire detail surface. Mounting
-                // the dock at the same time prevents an empty middle from
-                // appearing before the composer and timeline settle together.
-                .overlay { if !model.isOpeningReady { openingMask } }
         }
         .modifier(ChatPageToolbar(title: session.metadata?.title ?? String(localized: "会话"),
             subtitle: [session.metadata?.runtimeName ?? session.metadata?.runtime ?? String(localized: "Agent"),
@@ -140,6 +142,10 @@ struct SessionChatView: View, Equatable {
             guard !Task.isCancelled else { return }
             await model.timeline.run(sessionID: session.id, repository: model.repository)
         }
+        .task(id: model.isOpeningReady) {
+            guard model.isOpeningReady else { return }
+            await model.refreshPlanning()
+        }
         .sheet(item: $sheet) { destination in
             switch destination {
             case .notices: SessionNoticesSheet(model: model, initialNoticeID: expandedNoticeID)
@@ -185,7 +191,12 @@ struct SessionChatView: View, Equatable {
             toasts.update(source: "command", failure: feedback.map { V2ClientFailure(kind: .rejected, message: $0.message ?? "") }, title: feedback?.title)
         }
         .onChange(of: model.openingError, initial: true) { _, message in
-            toasts.update(source: "opening", failure: message.map { V2ClientFailure(kind: .unavailable, message: $0) })
+            // A cold-open failure is already shown inline with Retry. Only a
+            // background refresh failure over visible history needs a toast.
+            let showsInline = message != nil && !model.timeline.hasPresentedSnapshot
+            let failure: V2ClientFailure? = showsInline ? nil
+                : message.map { V2ClientFailure(kind: .unavailable, message: $0) }
+            toasts.update(source: "opening", failure: failure)
         }
     }
 
@@ -282,22 +293,6 @@ struct SessionChatView: View, Equatable {
     private var canContinueNativeHistory: Bool {
         guard session.runtime.isFresh, let capability = session.runtime.capabilities?.capability(id: "session.recover") else { return false }
         return capability.supported && capability.available && (capability.allowed || capability.unavailableReason == "session_not_taken_over")
-    }
-
-    private var openingMask: some View {
-        ZStack {
-            Color(uiColor: .systemBackground)
-            VStack(spacing: 12) {
-                if let error = model.openingError, !model.timeline.hasPresentedSnapshot {
-                    Text(error).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button(String(localized: "重试")) { Task { await model.prepareOpening() } }
-                } else {
-                    ProgressView().progressViewStyle(.circular).accessibilityLabel(String(localized: "正在加载会话"))
-                }
-            }
-            .padding(24).frame(maxWidth: 320)
-        }
-        .transition(.identity)
     }
 
     private var takeoverPill: some View {

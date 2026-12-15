@@ -44,7 +44,9 @@ final class SessionChatModel {
     var hasNativeRecovery: Bool { nativeRecovery != nil }
     private(set) var isOpeningPrepared = false
     var isOpeningReady: Bool { isOpeningPrepared && timeline.hasPresentedSnapshot }
+    private(set) var isOpeningSyncing = false
     private(set) var openingError: String?
+    @ObservationIgnored private var openingSyncCount = 0
     private(set) var responseRevision = 0
     private(set) var commands: [V2RuntimeCommand] = []
     private(set) var isLoadingCommands = false
@@ -267,20 +269,40 @@ final class SessionChatModel {
     func prepareOpening() async {
         if !timeline.hasPresentedSnapshot { isOpeningPrepared = false }
         openingError = nil
+        openingSyncCount += 1
+        isOpeningSyncing = true
+        defer {
+            openingSyncCount = max(0, openingSyncCount - 1)
+            isOpeningSyncing = openingSyncCount > 0
+        }
+
+        // Restore disk-backed history first. Once a page exists, publish it in
+        // the same turn instead of making the page wait for a network refresh.
+        await repository.restoreCachedSession(id: session.id)
+        guard session.isValid, !Task.isCancelled else { return }
+        if let cached = repository.cachedOpening(sessionId: session.id) {
+            timeline.presentOpening(cached.items, pendingMessages: session.pendingMessages)
+            isOpeningPrepared = true
+        }
+
         do {
             // Both cold and cached visits begin with one latest page. Older
             // records are added only by the user's explicit history requests.
-            _ = try await repository.open(sessionId: session.id)
+            let opened = try await repository.open(sessionId: session.id)
+            guard session.isValid, !Task.isCancelled else { return }
+            timeline.presentOpening(opened.items, pendingMessages: session.pendingMessages)
+            openingError = nil
         } catch {
             guard !Task.isCancelled else { return }
             openingError = error.localizedDescription
         }
         guard session.isValid, !Task.isCancelled else { return }
-        if let data = repository.cached(sessionId: session.id) {
-            timeline.presentOpening(data.items, pendingMessages: session.pendingMessages)
-        }
-        await repository.refreshPlanning(sessionId: session.id)
         isOpeningPrepared = true
+    }
+
+    func refreshPlanning() async {
+        guard session.isValid else { return }
+        await repository.refreshPlanning(sessionId: session.id)
     }
 
     func setTakeover(_ enabled: Bool) async -> Bool {

@@ -97,6 +97,15 @@ final class V2SessionRepository {
         return entry.projection?.data
     }
 
+    /// Prefer a cached page for the first frame while an opening refresh runs.
+    /// Reusing the normal one-page window keeps projection cost bounded.
+    func cachedOpening(sessionId: V2SessionID) -> V2SessionData? {
+        guard let entry = entries[sessionId] else { return nil }
+        touch(entry)
+        if entry.projection?.limitToLatest(100) == true { emit(entry) }
+        return entry.projection?.data
+    }
+
     /// Returns cached durable content immediately. Observe to keep live facts fresh.
     func load(sessionId: V2SessionID) async throws -> V2SessionData {
         let entry = entry(for: sessionId)

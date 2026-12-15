@@ -137,15 +137,24 @@ import Testing
         #expect(chat.sendingPlaceholder == nil)
     }
 
-    @Test func actualOfflineStateTakesPriorityOverCachedRuntimeAndSync() throws {
+    @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
         try update(chat, status: .waitingApproval, fresh: false, networkOffline: true)
         #expect(chat.headerStatus == .networkOffline)
         try update(chat, status: .running, fresh: false, deviceOffline: true)
         #expect(chat.headerStatus == .deviceOffline)
-        try update(chat, status: .idle, connection: .reconnecting)
-        #expect(chat.headerStatus == .syncing)
+        try update(chat, status: .idle, fresh: false, connection: .connecting)
+        #expect(chat.headerStatus == .connecting)
+        #expect(chat.headerStatus?.title == "正在连接…")
+        #expect(chat.headerStatus?.isProgress == true)
+        try update(chat, status: .idle, fresh: false, connection: .reconnecting)
+        #expect(chat.headerStatus == .reconnecting)
+        #expect(chat.headerStatus?.title == "正在重连…")
+        #expect(chat.headerStatus?.isProgress == true)
+        try update(chat, status: .idle, fresh: false, connection: .reconnecting,
+            failure: V2ClientFailure(kind: .transient, message: "Connection lost"))
+        #expect(chat.headerStatus == .reconnecting)
         try update(chat, status: .idle, connection: .offline)
         #expect(chat.headerStatus == .networkOffline)
     }

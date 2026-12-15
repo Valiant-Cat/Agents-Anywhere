@@ -46,6 +46,111 @@ import Testing
         defer { model.repository.reset() }
         await model.prepareOpening()
         #expect(model.isOpeningPrepared && model.openingError != nil && !model.isOpeningReady)
+        #expect(!model.isOpeningSyncing)
+    }
+
+    @Test func openingWithoutCacheKeepsTheSkeletonUntilTheSnapshotArrives() async throws {
+        let http = TestHTTPTransport(), gate = TestGate()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") { await gate.wait() }
+            return try http.defaultResponse(call)
+        }
+        let model = chat(http)
+        defer { model.repository.reset() }
+
+        let opening = Task { await model.prepareOpening() }
+        try await eventually { http.count("snapshot") == 1 }
+        #expect(!model.isOpeningPrepared && !model.isOpeningReady)
+        #expect(model.isOpeningSyncing && model.timeline.rows.isEmpty)
+        #expect(model.headerStatus == .syncing)
+
+        gate.release()
+        await opening.value
+        #expect(model.isOpeningReady && !model.isOpeningSyncing && model.openingError == nil)
+        #expect(model.timeline.rows.count == 1)
+    }
+
+    @Test func cachedOpeningShowsTheFirstPageWhileTheLatestRefreshIsBlocked() async throws {
+        let http = TestHTTPTransport(), gate = TestGate()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") {
+                var snapshot = try fixtureObject("snapshot")
+                var timeline = snapshot["timeline"] as! [String: Any]
+                timeline["items"] = try [3, 4].map { try itemObject(id: "item-\($0)", order: $0) }
+                timeline["hasMore"] = true; snapshot["timeline"] = timeline
+                return try JSONSerialization.data(withJSONObject: snapshot)
+            }
+            if call.path.hasSuffix("timeline") {
+                let latest = call.query.contains { $0.name == "mode" && $0.value == "latest" }
+                if latest { await gate.wait() }
+                var page = try fixtureObject("timeline")
+                let orders = latest ? [3, 4] : [1, 2]
+                page["items"] = try orders.map {
+                    try itemObject(id: "item-\($0)", order: $0)
+                }
+                page["hasMore"] = true; page["nextSeq"] = 20
+                return try JSONSerialization.data(withJSONObject: page)
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http,
+            policy: .init(maximumSessions: 8, maximumTimelineItems: 2, catalogLifetime: 30))
+        defer { repo.reset() }
+        _ = try await repo.load(sessionId: "session")
+        _ = try await repo.loadOlder(sessionId: "session")
+        #expect(repo.cached(sessionId: "session")?.hasNewerItems == true)
+        let model = SessionChatModel(session: repo.session(id: "session"), repository: repo,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+
+        let opening = Task { await model.prepareOpening() }
+        try await eventually {
+            http.calls.contains { call in
+                call.path.hasSuffix("timeline")
+                    && call.query.contains { $0.name == "mode" && $0.value == "latest" }
+            }
+        }
+        #expect(model.isOpeningReady && model.isOpeningSyncing)
+        #expect(model.timeline.rows.map(\.id) == ["item-1", "item-2"])
+        #expect(model.headerStatus == .syncing)
+
+        gate.release()
+        await opening.value
+        #expect(model.isOpeningReady && !model.isOpeningSyncing && model.openingError == nil)
+        #expect(model.timeline.rows.map(\.id) == ["item-3", "item-4"])
+    }
+
+    @Test func cachedOpeningStaysVisibleWhenTheLatestRefreshFails() async throws {
+        let http = TestHTTPTransport()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") {
+                var snapshot = try fixtureObject("snapshot")
+                var timeline = snapshot["timeline"] as! [String: Any]
+                timeline["items"] = try [3, 4].map { try itemObject(id: "item-\($0)", order: $0) }
+                timeline["hasMore"] = true; snapshot["timeline"] = timeline
+                return try JSONSerialization.data(withJSONObject: snapshot)
+            }
+            if call.path.hasSuffix("timeline") {
+                if call.query.contains(where: { $0.name == "mode" && $0.value == "history" }) {
+                    var page = try fixtureObject("timeline")
+                    page["items"] = try [1, 2].map { try itemObject(id: "item-\($0)", order: $0) }
+                    page["hasMore"] = false
+                    return try JSONSerialization.data(withJSONObject: page)
+                }
+                throw URLError(.notConnectedToInternet)
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http,
+            policy: .init(maximumSessions: 8, maximumTimelineItems: 2, catalogLifetime: 30))
+        defer { repo.reset() }
+        _ = try await repo.load(sessionId: "session")
+        _ = try await repo.loadOlder(sessionId: "session")
+        let model = SessionChatModel(session: repo.session(id: "session"), repository: repo,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+
+        await model.prepareOpening()
+        #expect(model.isOpeningReady && !model.isOpeningSyncing && model.openingError != nil)
+        #expect(model.timeline.rows.map(\.id) == ["item-1", "item-2"])
     }
 
     @Test func cachedLargeSessionWaitsForOpeningWithoutReloadingHistory() async throws {

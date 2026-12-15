@@ -21,9 +21,7 @@ import Testing
         state.geometryChanged(viewport(offset: 1320))
         visibility(&state, end: true)
         state.open()
-        let command = try nextCommand(&state)
-        let completed = state.complete(command)
-        #expect(completed)
+        #expect(state.mode == .following && state.pendingBottomRequest == nil)
         return state
     }
 
@@ -56,30 +54,23 @@ import Testing
         #expect(!tail.isAtBottom && tail.isNearBottom)
     }
 
-    @Test func openingWaitsForDataAndGeometryThenRequestsOneAnimation() throws {
+    @Test func openingStartsAtBottomWithoutAnimatingThroughTheTimeline() throws {
         var state = TimelineScrollState()
-        state.geometryChanged(viewport())
-        visibility(&state, end: false)
-        #expect(state.pendingBottomRequest == nil && !state.showsBottomButton())
-        state.open()
-        let command = try nextCommand(&state)
-        let generation = state.navigationGeneration
         state.geometryChanged(viewport(offset: 1320))
         visibility(&state, end: true)
-        let completed = state.complete(command)
-        #expect(completed)
-        #expect(state.mode == .following && state.pendingBottomRequest == nil && !state.showsBottomButton())
+        state.open()
+        #expect(state.mode == .following)
+        #expect(state.pendingBottomRequest == nil && !state.showsBottomButton())
+
+        let generation = state.navigationGeneration
         state.open()
         #expect(state.navigationGeneration == generation && state.pendingBottomRequest == nil)
-        var unmeasured = TimelineScrollState()
-        unmeasured.open()
-        #expect(unmeasured.pendingBottomRequest == nil)
-        // With top initial alignment, a long session's end may never have been
-        // onscreen. Opening must scroll without waiting for that callback.
-        unmeasured.geometryChanged(viewport())
-        #expect(unmeasured.pendingBottomRequest != nil)
-        unmeasured.tailVisibilityChanged(.near, visible: false)
-        #expect(unmeasured.pendingBottomRequest != nil)
+
+        // If native layout settles away from the tail after opening, the
+        // existing following logic still corrects it.
+        state.geometryChanged(viewport(offset: 1100, height: 2200))
+        visibility(&state, end: false)
+        #expect(state.pendingBottomRequest != nil)
     }
 
     @Test func offsetCallbacksCannotRestartAnAnimationForUnchangedLayout() throws {
@@ -212,18 +203,13 @@ import Testing
         #expect(resized.contentHeight == 2250 && state.returningToBottom)
     }
 
-    @Test func anExistingApprovalCannotCancelTheInitialOpeningReturn() throws {
+    @Test func anExistingApprovalDoesNotCreateAnOpeningAnimation() throws {
         var state = TimelineScrollState()
-        state.geometryChanged(viewport())
-        visibility(&state, end: false)
-        state.open(interactionPresented: true)
-        state.setInteractionPresented(true)
-        let command = try nextCommand(&state)
-        #expect(state.returningToBottom)
         state.geometryChanged(viewport(offset: 1320))
         visibility(&state, end: true)
-        let completed = state.complete(command)
-        #expect(completed && state.mode == .reading)
+        state.open(interactionPresented: true)
+        state.setInteractionPresented(true)
+        #expect(state.mode == .reading && state.pendingBottomRequest == nil && !state.showsBottomButton())
     }
 
     @Test func drawerMotionAndOcclusionSuspendFollowingWithoutLosingReadingIntent() throws {

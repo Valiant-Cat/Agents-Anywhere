@@ -77,7 +77,12 @@ private struct ChatToolbarSubtitle: View {
     @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16
 
     private var text: String {
-        [subtitle, status?.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        if let status { return status.title }
+        return subtitle ?? ""
+    }
+    private var accessibilityText: String {
+        if let status { return status.detail }
+        return subtitle ?? ""
     }
     var body: some View {
         HStack(spacing: 4) {
@@ -89,10 +94,10 @@ private struct ChatToolbarSubtitle: View {
             }
             Text(verbatim: text).lineLimit(1)
         }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(status == nil ? Color.secondary : Color.primary)
         .frame(height: lineHeight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([subtitle, status?.detail].compactMap { $0 }.joined(separator: " · "))
+        .accessibilityLabel(accessibilityText)
     }
 }
 

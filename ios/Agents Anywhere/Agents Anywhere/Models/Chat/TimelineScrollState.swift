@@ -39,7 +39,10 @@ nonisolated struct TimelineScrollState: Equatable {
         guard !hasOpened else { return }
         hasOpened = true
         interactionIsPresented = interactionPresented
-        requestBottom()
+        // The scroll view's initial offset is anchored to the bottom. Opening
+        // must not request an animated return through every row; layout changes
+        // after this still correlate through pendingBottomRequest when needed.
+        mode = interactionPresented ? .reading : .following
     }
 
     mutating func requestBottom() {

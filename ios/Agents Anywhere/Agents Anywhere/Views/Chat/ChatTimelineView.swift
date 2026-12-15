@@ -62,7 +62,10 @@ struct ChatTimelineView: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .defaultScrollAnchor(.top, for: .initialOffset)
+            // Chat opens on the newest record. Keep short conversations at the
+            // top and preserve the reader's offset when content sizes change,
+            // but never flash the oldest row and animate through the timeline.
+            .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
             .defaultScrollAnchor(.top, for: .sizeChanges)
             .allowsHitTesting(model.isOpeningReady)
