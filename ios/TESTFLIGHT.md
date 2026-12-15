@@ -1,6 +1,7 @@
 # 自部署 TestFlight 构建
 
-此流程仅处理 iOS 构建上传，不表示应用已通过外部测试审核。
+此流程负责 iOS 构建上传，并在正式发布时自动加入外部测试组、提交 Beta App Review；
+提交成功不表示 Apple 已审核通过。
 最低系统要求保持 iOS 26.5，本机 Xcode 16.4 无法编译；工作流使用
 macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 
@@ -13,6 +14,7 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 | `CLOUD_SERVER_URL` | 自部署 HTTPS 源地址，不能包含 `/api/v2` |
 | `IOS_TEAM_ID` | Apple Developer 团队 ID |
 | `IOS_BUNDLE_ID` | 已注册且与 App Store Connect 应用一致的 Bundle ID |
+| `TESTFLIGHT_EXTERNAL_GROUP` | 可选，外部测试组名称或 App Store Connect ID；应用只有一个外部测试组时可留空 |
 
 在 Actions Secrets 设置，禁止提交到源码：
 
@@ -33,12 +35,11 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 ## 执行
 
 1. 审查、验证并推送本次发布源码，确认远程提交；不从脏工作区发布。
-2. 向 `self-hosted-2.2.0` 推送包含 `ios/**` 或工作流本身的提交时，CI 会自动编译、运行 Swift 测试、签名并上传 TestFlight，不需要手动运行工作流。
+2. 向 `self-hosted-2.2.0` 推送包含 `ios/**` 或工作流本身的提交时，CI 会自动编译、运行 Swift 测试、签名并上传 TestFlight，不需要手动运行工作流；这类分支构建不会自动加入外测组。
 3. 自动上传使用 `server/pyproject.toml` 当前产品版本；构建号使用工作流运行序号和重跑序号，保证每次上传唯一。
-4. 检查 App Store Connect 构建处理结果。安装包已声明不使用非豁免加密；
-   处理完成后核验外测状态，不用重复填写出口合规。
-5. 配置外部测试组、提交必要审核，获得自己的公开邀请链接。
-6. 将链接填入 Web 的 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL` 并重新构建发布 Web。
+4. 正式发布标签（`v*` 调用本工作流）、`ios-testflight-v*` 标签，或带 `release_tag` 的手动上传成功后，CI 会等待 Apple 处理完成，将构建加入外部测试组并提交 Beta App Review。默认最多等待 45 分钟；超时可单独重跑失败的 `external` 作业，不会重新上传构建。
+5. 安装包已声明不使用非豁免加密，无需重复填写出口合规。上传和提交成功不等于外部测试已开放，仍需等待 Apple 审核通过。
+6. 审核通过后，将外部测试组的公开邀请链接填入 Web 的 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL` 并重新构建发布 Web。
 
 其他分支 push 和 `v*` 版本标签不会触发本工作流。需要只编译时，可手动运行
 并保持 `upload=false`，或推送 `ios-check-*` 标签。`ios-testflight-*`

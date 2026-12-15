@@ -1,0 +1,477 @@
+#!/usr/bin/env node
+/**
+ * 将已上传的 TestFlight 构建加入外部测试组，并在需要时提交 Beta App Review。
+ *
+ * 使用 App Store Connect API，仅依赖 Node.js 内置模块，不引入第三方 CLI。
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const DEFAULT_API_BASE = "https://api.appstoreconnect.apple.com/v1";
+const DEFAULT_TIMEOUT_SECONDS = 45 * 60;
+const DEFAULT_INTERVAL_SECONDS = 15;
+
+const REVIEW_ACTIVE_STATES = new Set([
+  "WAITING_FOR_BETA_REVIEW",
+  "IN_BETA_REVIEW",
+  "BETA_APPROVED",
+  "IN_BETA_TESTING",
+  "READY_FOR_BETA_TESTING",
+]);
+
+const EXTERNAL_FAILURE_STATES = new Set([
+  "BETA_REJECTED",
+  "MISSING_EXPORT_COMPLIANCE",
+  "EXPIRED",
+  "NOT_APPLICABLE",
+  "PROCESSING_EXCEPTION",
+]);
+
+function b64url(value) {
+  return Buffer.from(value)
+    .toString("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
+function envInteger(name, fallback) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  if (!/^[1-9]\d*$/.test(raw)) {
+    throw new Error(`${name} 必须是正整数`);
+  }
+  return Number(raw);
+}
+
+function requiredEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`缺少配置：${name}`);
+  return value;
+}
+
+function defaultSleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function apiUrl(pathOrUrl, query, baseUrl = DEFAULT_API_BASE) {
+  const url = /^https?:\/\//.test(pathOrUrl)
+    ? new URL(pathOrUrl)
+    : new URL(`${baseUrl.replace(/\/$/, "")}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`);
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) url.searchParams.append(key, String(item));
+    } else {
+      url.searchParams.append(key, String(value));
+    }
+  }
+  return url;
+}
+
+export function createAscToken({
+  issuerId,
+  keyId,
+  privateKey,
+  now = Math.floor(Date.now() / 1000),
+  lifetimeSeconds = 1_200,
+}) {
+  if (!issuerId || !keyId || !privateKey) {
+    throw new Error("ASC_ISSUER_ID、ASC_KEY_ID 和私钥不能为空");
+  }
+  const header = { alg: "ES256", kid: keyId, typ: "JWT" };
+  const payload = {
+    iss: issuerId,
+    iat: now,
+    exp: now + lifetimeSeconds,
+    aud: "appstoreconnect-v1",
+  };
+  const unsigned = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
+  const signature = crypto.sign(
+    "sha256",
+    Buffer.from(unsigned, "utf8"),
+    { key: privateKey, dsaEncoding: "ieee-p1363" },
+  );
+  return {
+    token: `${unsigned}.${b64url(signature)}`,
+    expiresAt: payload.exp,
+  };
+}
+
+export function createAscClient({
+  issuerId,
+  keyId,
+  privateKey,
+  baseUrl = DEFAULT_API_BASE,
+  fetchImpl = fetch,
+  now = Date.now,
+}) {
+  let cached = { token: null, expiresAt: 0 };
+
+  function bearer() {
+    const current = Math.floor(now() / 1000);
+    if (cached.token && cached.expiresAt - 60 > current) return cached.token;
+    const created = createAscToken({ issuerId, keyId, privateKey, now: current });
+    cached = created;
+    return created.token;
+  }
+
+  async function request(method, pathOrUrl, { query, body } = {}) {
+    const response = await fetchImpl(apiUrl(pathOrUrl, query, baseUrl), {
+      method,
+      headers: {
+        Authorization: `Bearer ${bearer()}`,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { raw: text };
+      }
+    }
+    if (!response.ok) {
+      const detail = data?.errors
+        ? JSON.stringify(data.errors)
+        : String(text).slice(0, 800);
+      const error = new Error(`App Store Connect HTTP ${response.status}: ${detail}`);
+      error.status = response.status;
+      error.payload = data;
+      throw error;
+    }
+    return data;
+  }
+
+  return { request };
+}
+
+export function selectExternalGroup(groups, selector = "") {
+  const external = groups.filter(
+    (group) => group?.attributes?.isInternalGroup === false,
+  );
+  const wanted = selector.trim();
+  if (wanted) {
+    const match = external.find(
+      (group) => group.id === wanted || group.attributes?.name === wanted,
+    );
+    if (!match) {
+      const names = external.map((group) => group.attributes?.name).filter(Boolean);
+      throw new Error(
+        `未找到 TESTFLIGHT_EXTERNAL_GROUP 指定的外部测试组「${wanted}」；可选：${names.join("、") || "无"}`,
+      );
+    }
+    return match;
+  }
+  if (external.length === 1) return external[0];
+  if (external.length === 0) {
+    throw new Error("应用没有可用的 TestFlight 外部测试组");
+  }
+  const names = external.map((group) => group.attributes?.name).filter(Boolean);
+  throw new Error(
+    `应用存在多个外部测试组（${names.join("、")}），请设置仓库变量 TESTFLIGHT_EXTERNAL_GROUP`,
+  );
+}
+
+async function pagedItems(request, path, query) {
+  const items = [];
+  let next = path;
+  let nextQuery = query;
+  while (next) {
+    const response = await request(
+      "GET",
+      next,
+      nextQuery ? { query: nextQuery } : {},
+    );
+    items.push(...(response?.data ?? []));
+    next = response?.links?.next ?? null;
+    nextQuery = null;
+  }
+  return items;
+}
+
+async function findApp(request, bundleId) {
+  const response = await request("GET", "/apps", {
+    query: { "filter[bundleId]": bundleId, limit: "10" },
+  });
+  const app = (response?.data ?? []).find(
+    (item) => item.attributes?.bundleId === bundleId,
+  );
+  if (!app) throw new Error(`App Store Connect 中未找到 Bundle ID：${bundleId}`);
+  return app;
+}
+
+async function findExternalGroup(request, appId, selector) {
+  const groups = await pagedItems(request, "/betaGroups", {
+    "filter[app]": appId,
+    limit: "200",
+  });
+  return selectExternalGroup(groups, selector);
+}
+
+function includedResource(included, type, id) {
+  if (!id) return null;
+  return included.find((item) => item.type === type && item.id === id) ?? null;
+}
+
+async function findBuild(request, { appId, packageVersion, buildNumber }) {
+  const response = await request("GET", "/builds", {
+    query: {
+      "filter[app]": appId,
+      "filter[preReleaseVersion.version]": packageVersion,
+      "filter[version]": buildNumber,
+      include: "preReleaseVersion,betaAppReviewSubmission,buildBetaDetail,betaGroups",
+      "fields[preReleaseVersions]": "version",
+      "fields[buildBetaDetails]": "externalBuildState,internalBuildState",
+      "fields[betaAppReviewSubmissions]": "betaReviewState,submittedDate",
+      "fields[betaGroups]": "name,isInternalGroup",
+      limit: "10",
+    },
+  });
+  const included = response?.included ?? [];
+  const builds = (response?.data ?? []).filter((build) => {
+    const versionId = build.relationships?.preReleaseVersion?.data?.id;
+    const includedVersion = includedResource(
+      included,
+      "preReleaseVersions",
+      versionId,
+    )?.attributes?.version;
+    return !build.attributes?.expired && includedVersion === packageVersion;
+  });
+  if (builds.length > 1) {
+    throw new Error(
+      `找到多个同版本构建：${packageVersion} (${buildNumber})`,
+    );
+  }
+  const build = builds[0];
+  if (!build) return null;
+
+  const submission = includedResource(
+    included,
+    "betaAppReviewSubmissions",
+    build.relationships?.betaAppReviewSubmission?.data?.id,
+  );
+  const detail = includedResource(
+    included,
+    "buildBetaDetails",
+    build.relationships?.buildBetaDetail?.data?.id,
+  );
+  const groups = build.relationships?.betaGroups?.data ?? [];
+  return {
+    id: build.id,
+    version: build.attributes?.version,
+    processingState: build.attributes?.processingState,
+    expired: build.attributes?.expired === true,
+    usesNonExemptEncryption: build.attributes?.usesNonExemptEncryption,
+    externalState: detail?.attributes?.externalBuildState ?? null,
+    internalState: detail?.attributes?.internalBuildState ?? null,
+    groupIds: groups.map((group) => group.id),
+    submission,
+  };
+}
+
+async function waitForProcessedBuild({
+  request,
+  appId,
+  packageVersion,
+  buildNumber,
+  deadline,
+  intervalMs,
+  now,
+  sleep,
+  log,
+}) {
+  let lastState = null;
+  while (true) {
+    const build = await findBuild(request, {
+      appId,
+      packageVersion,
+      buildNumber,
+    });
+    if (build) {
+      lastState = build.processingState;
+      if (build.expired) {
+        throw new Error(`构建 ${packageVersion} (${buildNumber}) 已过期`);
+      }
+      if (lastState === "FAILED" || lastState === "INVALID") {
+        throw new Error(
+          `构建 ${packageVersion} (${buildNumber}) 处理失败：${lastState}`,
+        );
+      }
+      if (lastState === "VALID") return build;
+    }
+    if (now() >= deadline) {
+      throw new Error(
+        `构建 ${packageVersion} (${buildNumber}) 未在限定时间内处理完成，最后状态：${lastState ?? "尚未出现"}`,
+      );
+    }
+    log(
+      `等待构建 ${packageVersion} (${buildNumber}) 处理，当前状态：${lastState ?? "尚未出现"}`,
+    );
+    await sleep(intervalMs);
+  }
+}
+
+async function addBuildToGroup(request, groupId, build) {
+  if (build.groupIds.includes(groupId)) return false;
+  await request(
+    "POST",
+    `/betaGroups/${encodeURIComponent(groupId)}/relationships/builds`,
+    { body: { data: [{ type: "builds", id: build.id }] } },
+  );
+  return true;
+}
+
+async function submitForBetaReview(request, buildId) {
+  const response = await request("POST", "/betaAppReviewSubmissions", {
+    body: {
+      data: {
+        type: "betaAppReviewSubmissions",
+        relationships: {
+          build: { data: { type: "builds", id: buildId } },
+        },
+      },
+    },
+  });
+  return response?.data ?? null;
+}
+
+export async function ensureExternalTesting({
+  request,
+  appId,
+  packageVersion,
+  buildNumber,
+  group,
+  timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000,
+  intervalMs = DEFAULT_INTERVAL_SECONDS * 1000,
+  now = Date.now,
+  sleep = defaultSleep,
+  log = console.log,
+}) {
+  const deadline = now() + timeoutMs;
+  let build = await waitForProcessedBuild({
+    request,
+    appId,
+    packageVersion,
+    buildNumber,
+    deadline,
+    intervalMs,
+    now,
+    sleep,
+    log,
+  });
+  const addedToGroup = await addBuildToGroup(request, group.id, build);
+
+  while (true) {
+    build =
+      (await findBuild(request, { appId, packageVersion, buildNumber })) ??
+      build;
+    if (build.submission) {
+      return {
+        status: addedToGroup ? "attached_existing_review" : "already_external",
+        buildId: build.id,
+        groupId: group.id,
+        reviewState:
+          build.submission.attributes?.betaReviewState ?? "UNKNOWN",
+        externalState: build.externalState,
+      };
+    }
+    if (REVIEW_ACTIVE_STATES.has(build.externalState)) {
+      return {
+        status: "already_in_review_or_testing",
+        buildId: build.id,
+        groupId: group.id,
+        reviewState: null,
+        externalState: build.externalState,
+      };
+    }
+    if (EXTERNAL_FAILURE_STATES.has(build.externalState)) {
+      throw new Error(
+        `构建 ${packageVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
+      );
+    }
+    if (build.externalState === "READY_FOR_BETA_SUBMISSION") {
+      const submission = await submitForBetaReview(request, build.id);
+      return {
+        status: "submitted",
+        buildId: build.id,
+        groupId: group.id,
+        submissionId: submission?.id ?? null,
+        reviewState:
+          submission?.attributes?.betaReviewState ?? "WAITING_FOR_REVIEW",
+        externalState: build.externalState,
+      };
+    }
+    if (now() >= deadline) {
+      throw new Error(
+        `构建 ${packageVersion} (${buildNumber}) 未进入可提交状态，当前状态：${build.externalState ?? "unknown"}`,
+      );
+    }
+    log(
+      `等待构建 ${packageVersion} (${buildNumber}) 进入外部测试状态，当前状态：${build.externalState ?? "unknown"}`,
+    );
+    await sleep(intervalMs);
+  }
+}
+
+async function main() {
+  const privateKey =
+    process.env.ASC_PRIVATE_KEY?.trim() ||
+    fs.readFileSync(requiredEnv("ASC_PRIVATE_KEY_PATH"), "utf8");
+  const APIBase = process.env.ASC_BASE_URL || DEFAULT_API_BASE;
+  const client = createAscClient({
+    issuerId: requiredEnv("ASC_ISSUER_ID"),
+    keyId: requiredEnv("ASC_KEY_ID"),
+    privateKey,
+    baseUrl: APIBase,
+  });
+  const app = await findApp(client.request, requiredEnv("IOS_BUNDLE_ID"));
+  const group = await findExternalGroup(
+    client.request,
+    app.id,
+    process.env.TESTFLIGHT_EXTERNAL_GROUP || "",
+  );
+  const packageVersion = requiredEnv("RELEASE_PACKAGE_VERSION");
+  const buildNumber = requiredEnv("IOS_BUILD_NUMBER");
+  const result = await ensureExternalTesting({
+    request: client.request,
+    appId: app.id,
+    packageVersion,
+    buildNumber,
+    group,
+    timeoutMs: envInteger(
+      "TESTFLIGHT_POLL_TIMEOUT_SECONDS",
+      DEFAULT_TIMEOUT_SECONDS,
+    ) * 1000,
+    intervalMs: envInteger(
+      "TESTFLIGHT_POLL_INTERVAL_SECONDS",
+      DEFAULT_INTERVAL_SECONDS,
+    ) * 1000,
+  });
+  console.log(
+    JSON.stringify(
+      {
+        ...result,
+        appId: app.id,
+        groupName: group.attributes?.name,
+        packageVersion,
+        buildNumber,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(
+      `[testflight-promote] ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exitCode = 1;
+  });
+}

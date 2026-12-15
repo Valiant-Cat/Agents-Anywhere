@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+
+import {
+  createAscToken,
+  ensureExternalTesting,
+  selectExternalGroup,
+} from "./testflight-promote.mjs";
+
+function buildResponse({
+  processingState = "VALID",
+  externalState = "READY_FOR_BETA_SUBMISSION",
+  groupIds = [],
+  submission = null,
+}) {
+  return {
+    data: [
+      {
+        type: "builds",
+        id: "build-1",
+        attributes: {
+          version: "37.1",
+          expired: false,
+          processingState,
+          usesNonExemptEncryption: false,
+        },
+        relationships: {
+          preReleaseVersion: {
+            data: { type: "preReleaseVersions", id: "pre-1" },
+          },
+          betaGroups: {
+            data: groupIds.map((id) => ({ type: "betaGroups", id })),
+          },
+          betaAppReviewSubmission: {
+            data: submission
+              ? { type: "betaAppReviewSubmissions", id: submission.id }
+              : null,
+          },
+          buildBetaDetail: {
+            data: { type: "buildBetaDetails", id: "detail-1" },
+          },
+        },
+      },
+    ],
+    included: [
+      {
+        type: "preReleaseVersions",
+        id: "pre-1",
+        attributes: { version: "2.2.10015" },
+      },
+      {
+        type: "buildBetaDetails",
+        id: "detail-1",
+        attributes: { externalBuildState: externalState },
+      },
+      ...groupIds.map((id) => ({
+        type: "betaGroups",
+        id,
+        attributes: { name: "外部测试", isInternalGroup: false },
+      })),
+      ...(submission
+        ? [
+            {
+              type: "betaAppReviewSubmissions",
+              id: submission.id,
+              attributes: {
+                betaReviewState: submission.state,
+                submittedDate: "2026-12-15T01:00:00Z",
+              },
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+test("createAscToken signs a verifiable ES256 JWT", () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const privatePem = privateKey.export({ type: "pkcs8", format: "pem" });
+  const created = createAscToken({
+    issuerId: "issuer-1",
+    keyId: "key-1",
+    privateKey: privatePem,
+    now: 1_700_000_000,
+  });
+  const [header, payload, signature] = created.token.split(".");
+  assert.deepEqual(JSON.parse(Buffer.from(header, "base64url")), {
+    alg: "ES256",
+    kid: "key-1",
+    typ: "JWT",
+  });
+  assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url")), {
+    iss: "issuer-1",
+    iat: 1_700_000_000,
+    exp: 1_700_001_200,
+    aud: "appstoreconnect-v1",
+  });
+  assert.equal(
+    crypto.verify(
+      "sha256",
+      Buffer.from(`${header}.${payload}`),
+      { key: publicKey, dsaEncoding: "ieee-p1363" },
+      Buffer.from(signature, "base64url"),
+    ),
+    true,
+  );
+});
+
+test("selectExternalGroup supports selector and rejects ambiguous groups", () => {
+  const groups = [
+    {
+      id: "internal",
+      attributes: { name: "内部测试", isInternalGroup: true },
+    },
+    {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    {
+      id: "external-2",
+      attributes: { name: "公开测试", isInternalGroup: false },
+    },
+  ];
+  assert.equal(selectExternalGroup(groups, "外部测试").id, "external-1");
+  assert.equal(selectExternalGroup(groups, "external-2").id, "external-2");
+  assert.throws(
+    () => selectExternalGroup(groups),
+    /多个外部测试组/,
+  );
+  assert.throws(
+    () => selectExternalGroup(groups, "不存在"),
+    /未找到/,
+  );
+});
+
+test("ensureExternalTesting attaches and submits a processed build", async () => {
+  const calls = [];
+  let buildReads = 0;
+  const request = async (method, path, options = {}) => {
+    calls.push({ method, path, body: options.body });
+    if (method === "GET" && path === "/builds") {
+      buildReads += 1;
+      return buildResponse({
+        externalState: "READY_FOR_BETA_SUBMISSION",
+        groupIds: buildReads === 1 ? [] : ["external-1"],
+      });
+    }
+    if (
+      method === "POST" &&
+      path === "/betaGroups/external-1/relationships/builds"
+    ) {
+      return null;
+    }
+    if (method === "POST" && path === "/betaAppReviewSubmissions") {
+      return {
+        data: {
+          type: "betaAppReviewSubmissions",
+          id: "submission-1",
+          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+        },
+      };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+
+  const result = await ensureExternalTesting({
+    request,
+    appId: "app-1",
+    packageVersion: "2.2.10015",
+    buildNumber: "37.1",
+    group: {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    timeoutMs: 10_000,
+    intervalMs: 1,
+    sleep: async () => {},
+    log: () => {},
+  });
+
+  assert.equal(result.status, "submitted");
+  assert.equal(result.reviewState, "WAITING_FOR_REVIEW");
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.method === "POST" &&
+        call.path === "/betaGroups/external-1/relationships/builds" &&
+        call.body?.data?.[0]?.id === "build-1",
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.method === "POST" &&
+        call.path === "/betaAppReviewSubmissions" &&
+        call.body?.data?.relationships?.build?.data?.id === "build-1",
+    ),
+  );
+});
+
+test("ensureExternalTesting is idempotent for a live external build", async () => {
+  const calls = [];
+  const request = async (method, path) => {
+    calls.push({ method, path });
+    if (method === "GET" && path === "/builds") {
+      return buildResponse({
+        externalState: "IN_BETA_TESTING",
+        groupIds: ["external-1"],
+        submission: { id: "submission-1", state: "APPROVED" },
+      });
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+
+  const result = await ensureExternalTesting({
+    request,
+    appId: "app-1",
+    packageVersion: "2.2.10015",
+    buildNumber: "37.1",
+    group: {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    timeoutMs: 10_000,
+    intervalMs: 1,
+    sleep: async () => {},
+    log: () => {},
+  });
+
+  assert.equal(result.status, "already_external");
+  assert.equal(result.reviewState, "APPROVED");
+  assert.equal(calls.some((call) => call.method === "POST"), false);
+});

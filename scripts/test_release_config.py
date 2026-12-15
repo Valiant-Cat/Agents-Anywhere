@@ -49,6 +49,9 @@ class ReleaseConfigTest(unittest.TestCase):
         )
         self.assertIn('${REF_NAME#ios-testflight-}', ios)
         self.assertIn("release_tag:", ios.split("workflow_dispatch:", 1)[1])
+        self.assertIn("testflight-promote.mjs", ios)
+        self.assertIn("TESTFLIGHT_EXTERNAL_GROUP", ios)
+        self.assertIn("needs.build.outputs.upload == 'true'", ios)
 
     def test_self_hosted_deploy_can_reuse_fixed_tools_for_a_release_tag(self):
         root = Path(__file__).resolve().parents[1]

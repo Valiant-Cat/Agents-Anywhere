@@ -321,7 +321,7 @@ jobs:
           test -s Agents-Anywhere-Setup-latest.exe
           test -s Agents-Anywhere-latest.apk
           sha256sum -c ./*.sha256
-          printf 'macOS：通用包（Apple Silicon / Intel）；Windows：x64；Android：已签名 APK；iOS / iPadOS：已上传 TestFlight，处理及外部审核状态请在 App Store Connect 查看，不代表已开放公开下载。\n\n签名凭据已配置：macOS=%s，Apple 公证=%s，Windows=%s。\n未配置签名或公证的平台可能被系统拦截，不代表已经通过真实安装验证。\n\n源码提交：%s\n' \
+          printf 'macOS：通用包（Apple Silicon / Intel）；Windows：x64；Android：已签名 APK；iOS / iPadOS：已上传 TestFlight，并自动提交外部测试审核；审核进度仍以 App Store Connect 为准，不代表已开放公开下载。\n\n签名凭据已配置：macOS=%s，Apple 公证=%s，Windows=%s。\n未配置签名或公证的平台可能被系统拦截，不代表已经通过真实安装验证。\n\n源码提交：%s\n' \
             "$MAC_SIGNED" "$MAC_NOTARIZED" "$WIN_SIGNED" "$RELEASE_COMMIT" > notes.md
           python3 - <<'PY'
           import json
