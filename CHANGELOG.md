@@ -8,6 +8,18 @@
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
 
+## 2.2.0.16（2026-12-15）
+
+[自部署发布说明](docs/releases/2.2.0.16.md)
+
+### 升级须知
+
+- 旧版使用 ad-hoc 签名的 macOS 用户首次替换到正式签名包时可能仍需重新授权一次，之后使用同一签名身份的版本升级会沿用已有授权。
+
+### Desktop
+
+- macOS 安装包使用正式 Developer ID 签名并通过 Apple 公证，修复升级后反复请求文件夹与可移除宗卷授权的问题。（[58f1d566](https://github.com/Valiant-Cat/Agents-Anywhere/commit/58f1d566)）
+
 ## 2.2.0.15（2026-12-15）
 
 [自部署发布说明](docs/releases/2.2.0.15.md)
