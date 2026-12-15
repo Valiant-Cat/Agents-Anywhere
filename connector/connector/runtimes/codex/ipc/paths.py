@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 IPC_DIRECTORY_NAME = "ipc"
 IPC_SOCKET_NAME = "ipc.sock"
+LEGACY_IPC_DIRECTORY_NAME = "codex-ipc"
 WINDOWS_PIPE_PATH = r"\\.\pipe\codex-ipc"
 
 
@@ -20,6 +22,29 @@ def ipc_socket_path(codex_home: str | os.PathLike[str]) -> Path:
     if sys.platform == "win32":
         return Path(WINDOWS_PIPE_PATH)
     return Path(codex_home) / IPC_DIRECTORY_NAME / IPC_SOCKET_NAME
+
+
+def legacy_ipc_socket_path(
+    temp_directory: str | os.PathLike[str] | None = None,
+) -> Path | None:
+    """Return the legacy Codex IPC endpoint under the OS temp directory.
+
+    Older VS Code extensions bind ``$TMPDIR/codex-ipc/ipc-<uid>.sock``, while
+    current Codex Desktop checks that live socket before binding the primary
+    endpoint. Windows only has the shared named pipe.
+    """
+
+    if sys.platform == "win32":
+        return None
+    temp_root = (
+        Path(temp_directory)
+        if temp_directory is not None
+        else Path(tempfile.gettempdir())
+    )
+    uid = _current_uid()
+    # Match Node's ``uid ? ipc-${uid}.sock : ipc.sock`` fallback.
+    name = f"ipc-{uid}.sock" if uid else IPC_SOCKET_NAME
+    return temp_root / LEGACY_IPC_DIRECTORY_NAME / name
 
 
 def ensure_ipc_directory(codex_home: str | os.PathLike[str]) -> Path:
@@ -44,14 +69,44 @@ def ensure_ipc_directory(codex_home: str | os.PathLike[str]) -> Path:
 
 
 def socket_owned_by_current_user(path: Path) -> bool:
+    return owned_socket_identity(path) is not None
+
+
+def owned_socket_identity(path: Path) -> tuple[int, int] | None:
+    """Return ``(st_dev, st_ino)`` for a socket owned by the current user."""
+
+    uid = _current_uid()
+    if uid is None:
+        return None
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def legacy_ipc_socket_usable(path: Path) -> bool:
+    """Match Codex Desktop's ownership and permission check for the fallback."""
+
+    if sys.platform == "win32":
+        return False
     uid = _current_uid()
     if uid is None:
         return False
     try:
-        info = path.lstat()
+        socket_info = path.lstat()
+        directory_info = path.parent.lstat()
     except OSError:
         return False
-    return stat.S_ISSOCK(info.st_mode) and info.st_uid == uid
+    return (
+        stat.S_ISSOCK(socket_info.st_mode)
+        and socket_info.st_uid == uid
+        and stat.S_ISDIR(directory_info.st_mode)
+        and directory_info.st_uid == uid
+        and not (directory_info.st_mode & 0o022)
+    )
 
 
 def remove_stale_socket(path: Path) -> None:

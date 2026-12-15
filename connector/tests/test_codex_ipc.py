@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -22,8 +23,10 @@ from connector.runtimes.codex.ipc import (
     IpcRouter,
     accepts_version,
     encode_frame,
+    legacy_ipc_socket_path,
     version_for,
 )
+from connector.runtimes.codex.ipc.paths import legacy_ipc_socket_usable
 from connector.runtimes.codex.runtime import CodexRuntime
 
 pytestmark = pytest.mark.skipif(
@@ -87,6 +90,7 @@ class _SocketDir:
 
 
 def _client(home: Path, **kwargs: Any) -> CodexIpcClient:
+    kwargs.setdefault("legacy_socket_path", home / ".no-legacy-ipc" / "ipc.sock")
     return CodexIpcClient(
         codex_home=home,
         reconnect_delay=0.05,
@@ -121,6 +125,116 @@ def test_client_initializes_against_router() -> None:
             await client.stop()
             await router.close()
             assert not client.connected
+
+    asyncio.run(run())
+
+
+def test_legacy_ipc_socket_path_matches_codex_temp_fallback(tmp_path: Path) -> None:
+    temp_root = tmp_path / "T"
+    path = legacy_ipc_socket_path(temp_root)
+    uid = os.getuid()
+    expected_name = f"ipc-{uid}.sock" if uid else "ipc.sock"
+    assert path == temp_root / "codex-ipc" / expected_name
+
+
+def test_client_joins_live_legacy_router_instead_of_creating_primary() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            legacy_dir = home / "codex-ipc"
+            legacy_dir.mkdir(mode=0o700)
+            legacy = legacy_dir / f"ipc-{os.getuid()}.sock"
+            router = IpcRouter()
+            await router.listen(legacy)
+            assert legacy_ipc_socket_usable(legacy)
+            client = _client(home, legacy_socket_path=legacy)
+
+            await client.start()
+            await client.wait_until_initialized(timeout=2)
+
+            assert client.connected
+            assert not client.is_router
+            assert client.path == legacy
+            assert not (home / "ipc" / "ipc.sock").exists()
+
+            await client.stop()
+            await router.close()
+
+    asyncio.run(run())
+
+
+def test_client_joins_live_legacy_when_primary_socket_is_stale() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            primary_dir = home / "ipc"
+            primary_dir.mkdir(mode=0o700)
+            primary = primary_dir / "ipc.sock"
+            stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stale.bind(str(primary))
+            stale.close()
+
+            legacy_dir = home / "codex-ipc"
+            legacy_dir.mkdir(mode=0o700)
+            legacy = legacy_dir / f"ipc-{os.getuid()}.sock"
+            router = IpcRouter()
+            await router.listen(legacy)
+            client = _client(home, legacy_socket_path=legacy)
+
+            await client.start()
+            await client.wait_until_initialized(timeout=2)
+
+            assert not client.is_router
+            assert client.path == legacy
+            assert primary.exists()
+
+            await client.stop()
+            await router.close()
+
+    asyncio.run(run())
+
+
+def test_client_prefers_live_primary_over_legacy_router() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            primary_dir = home / "ipc"
+            primary_dir.mkdir(mode=0o700)
+            primary = primary_dir / "ipc.sock"
+            legacy_dir = home / "codex-ipc"
+            legacy_dir.mkdir(mode=0o700)
+            legacy = legacy_dir / f"ipc-{os.getuid()}.sock"
+            primary_router = IpcRouter()
+            legacy_router = IpcRouter()
+            await primary_router.listen(primary)
+            await legacy_router.listen(legacy)
+            client = _client(home, legacy_socket_path=legacy)
+
+            await client.start()
+            await client.wait_until_initialized(timeout=2)
+
+            assert not client.is_router
+            assert client.path == primary
+
+            await client.stop()
+            await primary_router.close()
+            await legacy_router.close()
+
+    asyncio.run(run())
+
+
+def test_legacy_router_requires_private_owned_directory() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            legacy_dir = home / "codex-ipc"
+            legacy_dir.mkdir(mode=0o777)
+            legacy_dir.chmod(0o777)
+            legacy = legacy_dir / f"ipc-{os.getuid()}.sock"
+            router = IpcRouter()
+            await router.listen(legacy)
+            try:
+                assert not legacy_ipc_socket_usable(legacy)
+                legacy_dir.chmod(0o700)
+                assert legacy_ipc_socket_usable(legacy)
+            finally:
+                await router.close()
 
     asyncio.run(run())
 
@@ -373,6 +487,77 @@ def test_client_becomes_router_when_nobody_listens() -> None:
     asyncio.run(run())
 
 
+def test_router_does_not_replace_a_live_listener() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            path = home / "ipc.sock"
+            first = IpcRouter()
+            await first.listen(path)
+            inode = path.lstat().st_ino
+            second = IpcRouter()
+            try:
+                with pytest.raises(FileExistsError):
+                    await second.listen(path)
+                assert path.lstat().st_ino == inode
+                client = _client(home, socket_path=path, allow_router=False)
+                await client.start()
+                await client.wait_until_initialized(timeout=2)
+                await client.stop()
+            finally:
+                await second.close()
+                await first.close()
+
+    asyncio.run(run())
+
+
+def test_concurrent_router_election_keeps_one_live_listener() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            path = home / "ipc.sock"
+            first = IpcRouter()
+            second = IpcRouter()
+            results = await asyncio.gather(
+                first.listen(path),
+                second.listen(path),
+                return_exceptions=True,
+            )
+            try:
+                errors = [result for result in results if isinstance(result, BaseException)]
+                assert len(errors) == 1
+                assert isinstance(errors[0], FileExistsError)
+                assert int(first.listening) + int(second.listening) == 1
+            finally:
+                await first.close()
+                await second.close()
+
+    asyncio.run(run())
+
+
+def test_router_close_does_not_unlink_a_replacement_socket() -> None:
+    async def run() -> None:
+        with _SocketDir() as home:
+            path = home / "ipc.sock"
+            first = IpcRouter()
+            replacement = IpcRouter()
+            await first.listen(path)
+            path.unlink()
+            await replacement.listen(path)
+            replacement_inode = path.lstat().st_ino
+            try:
+                await first.close()
+                assert path.exists()
+                assert path.lstat().st_ino == replacement_inode
+                client = _client(home, socket_path=path, allow_router=False)
+                await client.start()
+                await client.wait_until_initialized(timeout=2)
+                assert client.connected
+                await client.stop()
+            finally:
+                await replacement.close()
+
+    asyncio.run(run())
+
+
 def test_client_reconnects_after_router_restart() -> None:
     async def run() -> None:
         with _SocketDir() as home:
@@ -461,9 +646,15 @@ def test_runtime_starts_and_stops_ipc_client() -> None:
     asyncio.run(run())
 
 
-def test_runtime_builds_ipc_client_from_codex_home() -> None:
+def test_runtime_builds_ipc_client_from_codex_home(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def run() -> None:
         with _SocketDir() as home:
+            monkeypatch.setattr(
+                "connector.runtimes.codex.ipc.client.legacy_ipc_socket_path",
+                lambda: home / ".no-legacy-ipc" / "ipc.sock",
+            )
             runtime = CodexRuntime(
                 config=RuntimeConfig(
                     runtime="codex", revision=3, values={"codexHome": str(home)}

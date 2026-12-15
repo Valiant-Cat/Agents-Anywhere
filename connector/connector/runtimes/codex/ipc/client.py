@@ -24,7 +24,13 @@ from connector.runtimes.codex.ipc.framing import (
     IpcFrameError,
     encode_frame,
 )
-from connector.runtimes.codex.ipc.paths import ensure_ipc_directory
+from connector.runtimes.codex.ipc.paths import (
+    ensure_ipc_directory,
+    ipc_socket_path,
+    legacy_ipc_socket_path,
+    legacy_ipc_socket_usable,
+    socket_owned_by_current_user,
+)
 from connector.runtimes.codex.ipc.router import IpcRouter
 from connector.runtimes.codex.ipc.versions import accepts_version, version_for
 
@@ -108,8 +114,10 @@ class CodexIpcClient:
     initialize_timeout: float = DEFAULT_INITIALIZE_TIMEOUT
     allow_router: bool = True
     socket_path: Path | None = None
+    legacy_socket_path: Path | None = None
     client_id: str | None = field(default=None, init=False)
     _router: IpcRouter | None = field(default=None, init=False)
+    _active_path: Path | None = field(default=None, init=False)
     _task: asyncio.Task[None] | None = field(default=None, init=False)
     _writer: asyncio.StreamWriter | None = field(default=None, init=False)
     _stopped: bool = field(default=False, init=False)
@@ -131,11 +139,11 @@ class CodexIpcClient:
 
     @property
     def path(self) -> Path:
-        if self.socket_path is not None:
-            return self.socket_path
-        from connector.runtimes.codex.ipc.paths import ipc_socket_path
-
-        return ipc_socket_path(self.codex_home)
+        if self._active_path is not None:
+            return self._active_path
+        return self.socket_path if self.socket_path is not None else ipc_socket_path(
+            self.codex_home
+        )
 
     @property
     def connected(self) -> bool:
@@ -188,6 +196,7 @@ class CodexIpcClient:
         router, self._router = self._router, None
         if router is not None:
             await router.close()
+        self._active_path = None
         for handler_task in list(self._handler_tasks):
             handler_task.cancel()
         self._handler_tasks.clear()
@@ -338,11 +347,33 @@ class CodexIpcClient:
             self._close_connection(reason="disconnected")
 
     async def _resolve_endpoint(self) -> Path:
-        path = self.path
-        if self.socket_path is None:
+        if self.socket_path is not None:
+            primary = self.socket_path
+            candidates = [(primary, True)]
+        else:
             ensure_ipc_directory(self.codex_home)
-        if await _can_connect(path):
-            return path
+            primary = ipc_socket_path(self.codex_home)
+            legacy = (
+                self.legacy_socket_path
+                if self.legacy_socket_path is not None
+                else legacy_ipc_socket_path()
+            )
+            candidates = [(primary, True)]
+            if legacy is not None and legacy != primary:
+                candidates.append((legacy, legacy_ipc_socket_usable(legacy)))
+
+        for path, eligible in candidates:
+            if not eligible or not socket_owned_by_current_user(path):
+                continue
+            if await _can_connect(path):
+                self._active_path = path
+                return path
+
+        router_path = self._router.path if self._router is not None else None
+        if router_path is not None and await _can_connect(router_path):
+            self._active_path = router_path
+            return router_path
+
         if not self.allow_router or sys.platform == "win32":
             # IpcRouter only implements the Unix socket; a named-pipe server is
             # not written or verified yet, so on Windows we wait for the App or
@@ -350,20 +381,29 @@ class CodexIpcClient:
             # libuv and asyncio both create the first instance with
             # FILE_FLAG_FIRST_PIPE_INSTANCE, so a second listener fails like
             # EADDRINUSE does for the socket.
-            raise IpcNotConnectedError(f"no ipc router at {path}")
-        if self._router is None or not self._router.listening:
-            router = IpcRouter()
-            try:
-                await router.listen(path)
-            except OSError as exc:
-                # Another process won the race; connect to it instead.
-                logger.debug("codex ipc router bind failed path={} error={}", path, exc)
-                await router.close()
-                if await _can_connect(path):
+            raise IpcNotConnectedError(f"no ipc router at {primary}")
+
+        router = IpcRouter()
+        try:
+            await router.listen(primary)
+        except OSError as exc:
+            # Another process won the race; join its router before retrying.
+            logger.debug(
+                "codex ipc router bind failed path={} error={}", primary, exc
+            )
+            await router.close()
+            for path, eligible in candidates:
+                if (
+                    eligible
+                    and socket_owned_by_current_user(path)
+                    and await _can_connect(path)
+                ):
+                    self._active_path = path
                     return path
-                raise
-            self._router = router
-        return path
+            raise
+        self._router = router
+        self._active_path = primary
+        return primary
 
     def _on_initialize_done(self, task: asyncio.Task[IpcResponse]) -> None:
         if task.cancelled():
@@ -435,9 +475,10 @@ class CodexIpcClient:
         self.client_id = client_id
         self._initialized.set()
         logger.info(
-            "codex ipc client initialized client_id={} router={} generation={}",
+            "codex ipc client initialized client_id={} router={} path={} generation={}",
             client_id,
             self.is_router,
+            self.path,
             self._connection_generation,
         )
         self._emit_local_broadcast(

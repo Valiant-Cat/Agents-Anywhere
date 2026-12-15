@@ -46,7 +46,7 @@ from connector.runtimes.codex.ipc.owner import (
     CodexIpcOwnerService,
     conversation_state_from_thread,
 )
-from connector.runtimes.codex.ipc.paths import ipc_socket_path
+from connector.runtimes.codex.ipc.paths import ipc_socket_path, legacy_ipc_socket_path
 from connector.runtimes.codex.ipc.projection import CodexIpcSessionProjector
 from connector.runtimes.codex.ipc.router import IpcRouter
 from connector.runtimes.codex.ipc.service import CodexIpcService
@@ -90,6 +90,7 @@ __all__ = [
     "deeplink",
     "encode_frame",
     "ipc_socket_path",
+    "legacy_ipc_socket_path",
     "thread_snapshot_from_conversation_state",
     "version_for",
 ]

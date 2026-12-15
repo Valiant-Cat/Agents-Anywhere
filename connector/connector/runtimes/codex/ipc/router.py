@@ -14,8 +14,12 @@ is listening, so those apps can still coordinate through us when they start.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import errno
+import os
+import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,14 +31,17 @@ from connector.runtimes.codex.ipc.framing import (
     encode_frame,
 )
 from connector.runtimes.codex.ipc.paths import (
-    remove_stale_socket,
+    IpcPathError,
+    owned_socket_identity,
     secure_listening_socket,
+    socket_owned_by_current_user,
 )
 from connector.runtimes.codex.ipc.versions import version_for
 
 DEFAULT_DISCOVERY_TIMEOUT = 10.0
 DEFAULT_REQUEST_TIMEOUT = 10.0
 INITIALIZING_CLIENT_ID = "initializing-client"
+ELECTION_LOCK_RETRY = 0.01
 
 
 @dataclass(slots=True)
@@ -75,6 +82,7 @@ class IpcRouter:
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
     _server: asyncio.AbstractServer | None = field(default=None, init=False)
     _path: Path | None = field(default=None, init=False)
+    _path_identity: tuple[int, int] | None = field(default=None, init=False)
     _clients: dict[asyncio.StreamWriter, _RouterClient] = field(
         default_factory=dict, init=False
     )
@@ -92,20 +100,67 @@ class IpcRouter:
         return self._server is not None and self._server.is_serving()
 
     @property
+    def path(self) -> Path | None:
+        return self._path
+
+    @property
     def client_count(self) -> int:
         return len(self._clients)
 
     async def listen(self, path: Path) -> None:
         """Bind the router socket. Raises ``OSError`` when another router owns it."""
 
-        remove_stale_socket(path)
-        self._server = await asyncio.start_unix_server(self._handle_connection, path=str(path))
-        self._path = path
-        try:
-            secure_listening_socket(path)
-        except OSError:
-            await self.close()
-            raise
+        if self.listening:
+            raise FileExistsError(
+                errno.EADDRINUSE,
+                "Codex IPC router is already listening",
+                str(path),
+            )
+        if sys.platform == "win32":
+            raise OSError(
+                errno.ENOSYS,
+                "Codex IPC router only supports Unix sockets",
+                str(path),
+            )
+        async with _election_lock(path.parent):
+            if await _endpoint_is_live(path):
+                raise FileExistsError(
+                    errno.EADDRINUSE,
+                    "Codex IPC router is already listening",
+                    str(path),
+                )
+            if os.path.lexists(path):
+                if not socket_owned_by_current_user(path):
+                    raise IpcPathError(
+                        "Codex IPC path exists but is not an owned socket"
+                    )
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+
+            server = await asyncio.start_unix_server(
+                self._handle_connection,
+                path=str(path),
+            )
+            identity = owned_socket_identity(path)
+            try:
+                if identity is None:
+                    raise IpcPathError(
+                        "Codex IPC socket is not owned by the current user"
+                    )
+                secure_listening_socket(path)
+            except BaseException:
+                server.close()
+                try:
+                    with contextlib.suppress(Exception):
+                        await server.wait_closed()
+                finally:
+                    _unlink_owned_socket(path, identity)
+                raise
+            self._server = server
+            self._path = path
+            self._path_identity = identity
         logger.info("codex ipc router listening path={}", path)
 
     async def close(self) -> None:
@@ -135,9 +190,10 @@ class IpcRouter:
         if server is not None:
             # Python 3.12 waits for every connection here, so close them first.
             await server.wait_closed()
-        if self._path is not None:
-            remove_stale_socket(self._path)
-            self._path = None
+        path, self._path = self._path, None
+        identity, self._path_identity = self._path_identity, None
+        if path is not None and identity is not None:
+            _unlink_owned_socket(path, identity)
 
     async def _handle_connection(
         self,
@@ -440,3 +496,53 @@ def _error_response(request_id: str, error: str) -> dict[str, Any]:
 def _send(writer: asyncio.StreamWriter, message: Mapping[str, Any]) -> None:
     if not writer.is_closing():
         writer.write(encode_frame(message))
+
+
+@contextlib.asynccontextmanager
+async def _election_lock(directory: Path) -> AsyncIterator[None]:
+    if sys.platform == "win32":
+        yield
+        return
+
+    import fcntl
+
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    fd = os.open(directory, flags)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(ELECTION_LOCK_RETRY)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+async def _endpoint_is_live(path: Path) -> bool:
+    if sys.platform == "win32" or not socket_owned_by_current_user(path):
+        return False
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_unix_connection(str(path)),
+            timeout=0.5,
+        )
+    except (OSError, TimeoutError, ValueError):
+        return False
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+    return True
+
+
+def _unlink_owned_socket(path: Path, identity: tuple[int, int]) -> None:
+    if owned_socket_identity(path) != identity:
+        return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass

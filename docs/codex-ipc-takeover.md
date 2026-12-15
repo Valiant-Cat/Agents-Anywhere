@@ -123,8 +123,8 @@ thread/loaded/list -> 0 loaded thread(s)        （探针运行时没有 TUI 在
 
 ### 3.1 socket 与路由选举
 
-- 路径：`$CODEX_HOME/ipc/ipc.sock`；目录必须存在、0700、属于当前 uid，否则抛 “Codex IPC directory is not owned by the current user”。监听后 socket chmod 0600。旧版本回退路径 `$TMPDIR/codex-ipc/ipc-<uid>.sock` 只在能连上且属主校验通过时使用。Windows 用命名管道 `\\.\pipe\codex-ipc`。
-- 每个进程启动时 `getOrStartRouterEndpoint()`：先尝试连接；连得上就只做 client；连不上则 unlink 自己 uid 的旧 socket、`net.createServer().listen(path)` 成为 router（日志 “I am the router”）；`EADDRINUSE` 表示别人抢到了。router 进程自己也会作为普通 client 连进来。
+- 主路径：`$CODEX_HOME/ipc/ipc.sock`；目录必须存在、0700、属于当前 uid，否则抛 “Codex IPC directory is not owned by the current user”。监听后 socket chmod 0600。兼容回退路径：`$TMPDIR/codex-ipc/ipc-<uid>.sock`；部分已安装的 VS Code 扩展只使用该路径，新版 Desktop 会在主路径不可连接时检查它。回退 socket 与其父目录都必须属于当前 uid，且目录不可被 group/other 写入。Windows 用命名管道 `\\.\pipe\codex-ipc`。
+- 每个进程启动时 `getOrStartRouterEndpoint()`：先尝试连接主路径；若主路径不可连接，再连接通过属主/权限校验且仍存活的可选回退路径；两者都不可用时才清理自己 uid 的失效主 socket，并 `net.createServer().listen(path)` 成为 router（日志 “I am the router”）；`EADDRINUSE` 表示别人抢到了。router 进程自己也会作为普通 client 连进来。Connector 采用同样的发现顺序，并对竞选加跨进程锁，避免误删仍在监听的路由。
 - 任何 client 断线后 1 s 自动重连，并在本地发 `ipc-connection-reset`；router 死掉时所有 pending 请求收到 `server-closed`。
 
 ### 3.2 帧与消息封装
