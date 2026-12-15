@@ -4,11 +4,29 @@
 
 ## 未发布
 
+### Android 与 iOS
+
+- 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
+
+## 2.2.0.15（2026-12-15）
+
+[自部署发布说明](docs/releases/2.2.0.15.md)
+
+### 升级须知
+
+- 存在多个 TestFlight 外部测试组时，正式发布前需要设置仓库变量 `TESTFLIGHT_EXTERNAL_GROUP`；正式标签上传 iOS 构建后会自动加入外部测试组并提交 Beta App Review。（[feea03ef](https://github.com/Valiant-Cat/Agents-Anywhere/commit/feea03ef)）
+
+### Codex 与 Claude
+
+- 修复同时运行 VS Code 中的 Codex 和 Codex Desktop 时，手机端发送消息一直失败的问题；Connector 现在会加入正在使用的 Codex 会话连接，避免多个进程各自建立互不可见的连接。（[22fdfd91](https://github.com/Valiant-Cat/Agents-Anywhere/commit/22fdfd91)）
+
 ### iOS
 
-- 「手动登录」直接打开当前配置的 Agents Anywhere Cloud 登录，登录成功后自动进入工作台；自部署登录可从登录首页单独进入。
-- 会话里发送和接收的图片按原比例展示，加载完成后不再显示黑色底框，仍可点开查看大图。
-- 修复点击消息输入区内的留白会误收起键盘的问题；点击会话背景仍可收起，滚动不受影响。
+- 「手动登录」直接打开当前配置的 Agents Anywhere Cloud 登录，登录成功后自动进入工作台；自部署登录可从登录首页单独进入。（[452821ba](https://github.com/Valiant-Cat/Agents-Anywhere/commit/452821ba)）
+- 会话里发送和接收的图片按原比例展示，加载完成后不再显示黑色底框，仍可点开查看大图。（[4b1a0c24](https://github.com/Valiant-Cat/Agents-Anywhere/commit/4b1a0c24)）
+- 修复点击消息输入区内的留白会误收起键盘的问题；点击会话背景仍可收起，滚动不受影响。（[b129f005](https://github.com/Valiant-Cat/Agents-Anywhere/commit/b129f005)）
+- 打开会话时先显示缓存记录或消息骨架屏，并直接定位到最新消息，不再出现整页加载遮罩、底部安全区漏出旧记录或从顶部滚到底部的问题。（[e72b29fe](https://github.com/Valiant-Cat/Agents-Anywhere/commit/e72b29fe)）
+- 会话标题下方在连接、重连或同步时显示对应的加载文字，并临时替代智能体名称，恢复后自动还原。（[e72b29fe](https://github.com/Valiant-Cat/Agents-Anywhere/commit/e72b29fe)）
 
 ## 2.2.0.14（2026-12-14）
 
