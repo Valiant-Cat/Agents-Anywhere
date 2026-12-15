@@ -181,7 +181,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       CLOUD_SERVER_URL: ${{ vars.CLOUD_SERVER_URL }}
       CLOUD_OAUTH_WEB_ORIGIN: ${{ vars.CLOUD_OAUTH_WEB_ORIGIN }}
