@@ -53,7 +53,7 @@ git push origin v2.2.0.3
 
 流水线使用 Node 22 和现有打包脚本，核验包内服务地址、更新地址和版本；全部附件上传完成前 Release 保持草稿。Desktop 安装包版本临时取标签版本，不回写源码；更新比较基线仍来自该标签的 Server 版本。
 
-签名是可选的，凭据必须放在仓库 Actions Secrets：macOS 使用 `MAC_CERT_P12_BASE64`、`MACOS_SIGN_IDENTITY`、`CSC_KEY_PASSWORD`，Apple 公证使用 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`；Windows 使用 `WIN_CERT_P12_BASE64`、`WIN_CSC_KEY_PASSWORD`。不配置时构建未签名、未公证包，系统可能阻止启动，不能当作已签名正式发行包；不完整的凭据会使构建失败。流水线检查不代替真实安装和 OAuth 验证。
+签名是可选的，凭据必须放在仓库 Actions Secrets：macOS 使用 `MAC_CERT_P12_BASE64`、`MACOS_SIGN_IDENTITY`、`CSC_KEY_PASSWORD`，Apple 公证可使用 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`，也可直接复用 `ASC_PRIVATE_KEY`、`ASC_KEY_ID`、`ASC_ISSUER_ID`；两组都配置时优先使用 Apple ID。Windows 使用 `WIN_CERT_P12_BASE64`、`WIN_CSC_KEY_PASSWORD`。不配置时构建未签名、未公证包，系统可能阻止启动，不能当作已签名正式发行包；不完整的凭据会使构建失败。流水线检查不代替真实安装和 OAuth 验证。
 
 旧的跨提交 Mac 补包分支已移除，避免安装包源码与标签不一致。不要手动把无附件 Release 设置为 Latest。
 
