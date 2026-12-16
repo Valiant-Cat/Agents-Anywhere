@@ -14,10 +14,110 @@ extension View {
         }
     }
 
+    /// Attach to the timeline's scroll view so taps on selectable text,
+    /// tool-call controls and blank record space all finish composer editing.
+    func dismissComposerOnTimelineTap(_ draft: ComposerDraft) -> some View {
+        background {
+            TimelineDismissTapInstaller(draft: draft)
+        }
+    }
+
     /// Dismiss the keyboard after a tap outside an editor. A drag is not a tap,
     /// so scrolling keeps the keyboard and its marked-text state intact.
     func dismissKeyboardOnTapOutside() -> some View {
         background(KeyboardDismissTapInstaller())
+    }
+}
+
+private struct TimelineDismissTapInstaller: UIViewRepresentable {
+    let draft: ComposerDraft
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(draft: draft)
+    }
+
+    func makeUIView(context: Context) -> InstallerView {
+        InstallerView()
+    }
+
+    func updateUIView(_ view: InstallerView, context: Context) {
+        context.coordinator.draft = draft
+        view.onNeedsAttachment = { [weak coordinator = context.coordinator, weak view] in
+            guard let view else { return }
+            coordinator?.attach(to: view.enclosingScrollView)
+        }
+        context.coordinator.attach(to: view.enclosingScrollView)
+    }
+
+    static func dismantleUIView(_ view: InstallerView, coordinator: Coordinator) {
+        view.onNeedsAttachment = nil
+        coordinator.detach()
+    }
+
+    final class InstallerView: UIView {
+        var onNeedsAttachment: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onNeedsAttachment?()
+        }
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            false
+        }
+
+        var enclosingScrollView: UIScrollView? {
+            var ancestor = superview
+            while let view = ancestor {
+                if let scrollView = view as? UIScrollView { return scrollView }
+                ancestor = view.superview
+            }
+            return nil
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var draft: ComposerDraft
+        private weak var scrollView: UIScrollView?
+        private var tapRecognizer: UITapGestureRecognizer?
+
+        init(draft: ComposerDraft) {
+            self.draft = draft
+        }
+
+        func attach(to nextScrollView: UIScrollView?) {
+            guard scrollView !== nextScrollView else { return }
+            detach()
+            guard let nextScrollView else { return }
+
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            nextScrollView.addGestureRecognizer(recognizer)
+            scrollView = nextScrollView
+            tapRecognizer = recognizer
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, draft.isFocused else { return }
+            draft.isFocused = false
+        }
+
+        func detach() {
+            if let tapRecognizer {
+                tapRecognizer.view?.removeGestureRecognizer(tapRecognizer)
+            }
+            tapRecognizer = nil
+            scrollView = nil
+        }
     }
 }
 

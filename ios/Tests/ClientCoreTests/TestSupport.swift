@@ -96,9 +96,11 @@ func event(_ type: String, seq: Int = 10, id: String? = nil, sessionID: String =
     var tickets = 0
     var recoveries: [String] = []
     var streams: [AsyncThrowingStream<V2SessionEvent, Error>.Continuation] = []
+    var ticketGate: TestGate?
     var onRecover: (() async throws -> V2EventRecoveryResponse)?
 
     func ticket(clientId: String, scope: V2RealtimeScope) async throws -> V2WebSocketTicket {
+        if let ticketGate { await ticketGate.wait() }
         tickets += 1; return try fixture("ticket")
     }
     func recover(sessionId: V2SessionID, after cursor: String) async throws -> V2EventRecoveryResponse {
@@ -114,6 +116,7 @@ func event(_ type: String, seq: Int = 10, id: String? = nil, sessionID: String =
     }
     func dashboardSnapshots(ticket: String) throws -> AsyncThrowingStream<V2DashboardSnapshot, Error> { AsyncThrowingStream { $0.finish() } }
     func yield(_ event: V2SessionEvent) { streams.last?.yield(event) }
+    func failLast(_ error: Error) { streams.last?.finish(throwing: error) }
 }
 
 @MainActor func repository(transport: TestHTTPTransport, realtime: TestRealtimeAPI? = nil, policy: V2SessionCachePolicy = V2SessionCachePolicy(), now: @escaping () -> Date = Date.init) -> V2SessionRepository {

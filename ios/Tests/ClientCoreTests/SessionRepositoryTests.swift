@@ -149,6 +149,43 @@ import Testing
         #expect(realtime.tickets == 2)
     }
 
+    @Test func recoverableSocketLossUsesReconnectStatusWithoutShowingFailure() async throws {
+        let http = TestHTTPTransport(); let realtime = TestRealtimeAPI()
+        let repo = repository(transport: http, realtime: realtime)
+        defer { repo.reset() }
+        let model = repo.session(id: "session"); let task = Task { await model.connect() }
+        defer { task.cancel() }
+        try await eventually { model.connection == .connected }
+
+        let gate = TestGate()
+        realtime.ticketGate = gate
+        realtime.failLast(URLError(.networkConnectionLost))
+        try await eventually { model.connection == .reconnecting }
+
+        #expect(model.failure == nil)
+        gate.release()
+        try await eventually { model.connection == .connected }
+        #expect(realtime.tickets == 2)
+        #expect(model.failure == nil)
+    }
+
+    @Test func unrecoverableSocketFailureRemainsVisible() async throws {
+        let http = TestHTTPTransport(); let realtime = TestRealtimeAPI()
+        let repo = repository(transport: http, realtime: realtime)
+        defer { repo.reset() }
+        let model = repo.session(id: "session"); let task = Task { await model.connect() }
+        defer { task.cancel() }
+        try await eventually { model.connection == .connected }
+
+        realtime.failLast(HTTPError.unauthorized)
+        try await eventually { model.failure?.kind == .authentication }
+
+        if case .failed = model.connection {} else {
+            Issue.record("Unrecoverable socket failure must stop reconnecting")
+        }
+        #expect(realtime.tickets == 1)
+    }
+
     @Test func resetRejectsLateResponsesAndClearsRetainedObjects() async throws {
         let http = TestHTTPTransport(); let gate = TestGate()
         http.respond = { call in await gate.wait(); return try http.defaultResponse(call) }

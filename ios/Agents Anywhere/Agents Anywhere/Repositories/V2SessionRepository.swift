@@ -570,7 +570,9 @@ final class V2SessionRepository {
                     entry.projection?.markStale()
                     self.invalidateCatalogs(entry)
                     let failure = V2ClientFailure(error)
-                    entry.error = failure
+                    // Recoverable transport losses belong to the reconnect
+                    // status, not an operation-failure toast.
+                    entry.error = failure.permitsAutomaticReconnect ? nil : failure
                     guard failure.permitsAutomaticReconnect else {
                         entry.connection = .failed(failure.message)
                         self.emit(entry, persist: false)

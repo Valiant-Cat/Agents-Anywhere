@@ -22,6 +22,7 @@ struct ChatDetailNavigation: ViewModifier {
         }
         .background(Color(uiColor: .systemBackground))
         .tint(AppTheme.primaryControlBackground(colorScheme))
+        .environment(\.composerDrawerBottomInset, insets.bottom)
     }
 }
 

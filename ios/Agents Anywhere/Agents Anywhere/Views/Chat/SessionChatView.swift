@@ -23,7 +23,11 @@ struct SessionChatView: View, Equatable {
     @State private var confirmingNativeContinue = false
     @State private var hasStartedLoading = false
     @State private var takeoverBusy = false
+    @State private var composerExpanded: Bool
+    @State private var hasObservedComposerExpansion = false
+    @State private var composerOptions = ComposerOptionsController()
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var bodyLineHeight: CGFloat = 22
     @ScaledMetric(relativeTo: .footnote) private var takeoverPillHeight: CGFloat = 32
 
@@ -42,6 +46,7 @@ struct SessionChatView: View, Equatable {
         self.deviceName = deviceName
         fileService = services.workspaceFiles; detailService = services.sessionDetail
         self.onMenu = onMenu
+        _composerExpanded = State(initialValue: session.composer.isExpanded)
     }
     private var controls: ChatControlMetrics { .init(bodyLineHeight: bodyLineHeight) }
     private var session: V2SessionModel { model.session }
@@ -53,48 +58,70 @@ struct SessionChatView: View, Equatable {
     }
     var body: some View {
         GeometryReader { geometry in
-            Group {
-                // Keep the timeline out of the hierarchy until its first
-                // snapshot is ready. An overlay cannot reliably cover the
-                // bottom safe area when an empty or cached scroll view sits
-                // underneath it.
-                if model.isOpeningReady {
-                    ChatTimelineView(model: model,
-                        onAttachment: openAttachment, onFile: openFile)
-                } else {
-                    SessionChatOpeningView(error: model.openingError) {
-                        Task { await model.prepareOpening() }
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    // Keep the timeline out of the hierarchy until its first
+                    // snapshot is ready. The dock is a real sibling below it, so
+                    // expanding the composer shrinks the timeline viewport instead
+                    // of floating over the last messages.
+                    Group {
+                        if model.isOpeningReady {
+                            ChatTimelineView(model: model,
+                                onAttachment: openAttachment, onFile: openFile)
+                                .overlay {
+                                    if model.timeline.rows.isEmpty && model.timeline.pendingMessages.isEmpty && session.planning?.draft == nil && session.planning?.proposal == nil {
+                                        VStack(spacing: 12) {
+                                            Text(String(localized: "在这里继续你的任务")).foregroundStyle(.secondary)
+                                        }.allowsHitTesting(false)
+                                    }
+                                }
+                        } else {
+                            SessionChatOpeningView(error: model.openingError) {
+                                Task { await model.prepareOpening() }
+                            }
+                        }
                     }
-                }
-            }
-                .overlay {
-                    if model.isOpeningReady && model.timeline.rows.isEmpty && model.timeline.pendingMessages.isEmpty && session.planning?.draft == nil && session.planning?.proposal == nil {
-                        VStack(spacing: 12) {
-                            Text(String(localized: "在这里继续你的任务")).foregroundStyle(.secondary)
-                        }.allowsHitTesting(false)
-                    }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if model.isOpeningReady {
                         sessionDock(availableHeight: geometry.size.height)
                     }
-                    // Native safe-area layout owns both the visible scroll
-                    // region and the dock's space; do not add a second margin.
                 }
-                .overlay(alignment: .topLeading) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        // Metadata can arrive after history. Transient controls
-                        // float below the header instead of resizing its inset.
-                        if model.isOpeningReady && requiresTakeover {
-                            takeoverPill.frame(maxWidth: .infinity, alignment: .center)
-                        }
-                        ChatErrorToasts(store: toasts, isRetrying: session.isLoading, onRetry: { _ in await session.refresh() })
-                        if model.isOpeningReady, let success = model.commandSuccess {
-                            CommandSuccessToast(feedback: success) { model.commandSuccess = nil }
-                                .frame(maxWidth: .infinity, alignment: .center)
-                        }
-                    }.padding(.top, 8)
+                if model.isOpeningReady {
+                    ComposerOptionsDrawer(
+                        availableHeight: geometry.size.height,
+                        settings: model.settings,
+                        options: composerOptions,
+                        onPhotos: { requestAttachmentPicker(.photos) },
+                        onFiles: { requestAttachmentPicker(.files) },
+                        canAttach: model.canAttach
+                            && session.composer.attachments.count < 5
+                            && composerOptions.importCount == 0,
+                        canSelectModel: session.runtime.allows("catalog.model"),
+                        canSelectPermission: session.runtime.allows("catalog.permission"),
+                        isLoading: model.isLoadingSettings,
+                        loadingError: model.settingsError,
+                        onReload: model.loadSettings,
+                        onApply: model.applySettings,
+                        applyError: { model.settingsError },
+                        sessionChat: model
+                    )
                 }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: composerExpanded)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    // Metadata can arrive after history. Transient controls
+                    // float below the header instead of resizing its inset.
+                    if model.isOpeningReady && requiresTakeover {
+                        takeoverPill.frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    ChatErrorToasts(store: toasts, isRetrying: session.isLoading, onRetry: { _ in await session.refresh() })
+                    if model.isOpeningReady, let success = model.commandSuccess {
+                        CommandSuccessToast(feedback: success) { model.commandSuccess = nil }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }.padding(.top, 8)
+            }
         }
         .modifier(ChatPageToolbar(title: session.metadata?.title ?? String(localized: "会话"),
             subtitle: [session.metadata?.runtimeName ?? session.metadata?.runtime ?? String(localized: "Agent"),
@@ -223,21 +250,19 @@ struct SessionChatView: View, Equatable {
             if model.planReviewTarget == nil {
                 SessionRuntimeActivityView(chat: model)
             }
-            ChatComposerDock(draft: session.composer, settings: model.settings,
+            ChatComposerDock(draft: session.composer,
                 maximumEditorHeight: min(160, max(72, availableHeight * 0.30)), controls: controls,
-                canSend: session.canSend || session.queueMode || ((model.goalMode || session.composer.text.hasPrefix("/goal")) && session.runtime.allows("session.goal")) || (V2PlanningCommand.parse(session.composer.text) != nil && session.runtime.allows("session.planning")), canAttach: model.canAttach,
-                canSelectModel: session.runtime.allows("catalog.model"),
-                canSelectPermission: session.runtime.allows("catalog.permission"),
+                options: composerOptions, availableHeight: availableHeight,
+                canSend: session.canSend || session.queueMode || ((model.goalMode || session.composer.text.hasPrefix("/goal")) && session.runtime.allows("session.goal")) || (V2PlanningCommand.parse(session.composer.text) != nil && session.runtime.allows("session.planning")),
                 isStreaming: model.isRunning, canStop: session.runtime.allows("session.interrupt"),
                 isBusy: model.isWorking, placeholder: requiresTakeover ? String(localized: "请先接管")
                     : session.queueMode && model.isRunning ? String(localized: "Agent 运行中，点发送排队，任务结束后自动发送")
                     : String(localized: "询问 Agents"),
-                isLoadingSettings: model.isLoadingSettings,
-                settingsError: model.settingsError, sessionChat: model,
+                sessionChat: model,
                 takeoverBusy: takeoverBusy, onTakeoverChange: { pendingTakeover = $0 },
-                onSend: model.send, onStop: model.interrupt, onLoadSettings: model.loadSettings,
-                onApplySettings: model.applySettings, applyError: { model.settingsError },
+                onSend: model.send, onStop: model.interrupt,
                 onDraftChange: { model.repository.draftDidChange(sessionID: model.session.id) },
+                onExpansionChange: composerExpansionChanged,
                 queueMode: session.queueMode, alternativeDeliveries: model.alternativeDeliveries,
                 onSendWith: { await model.send($0, delivery: $1) })
                 .traceChatLayout("composer-dock")
@@ -246,10 +271,33 @@ struct SessionChatView: View, Equatable {
                 .allowsHitTesting(model.planReviewTarget == nil)
                 .accessibilityHidden(model.planReviewTarget != nil)
                 .onChange(of: model.planReviewTarget?.id, initial: true) { _, target in
-                    if target != nil { session.composer.isFocused = false }
+                    if target != nil {
+                        session.composer.isFocused = false
+                        withAnimation(ComposerOptionsMetrics.animation(reduceMotion: reduceMotion)) {
+                            composerOptions.close()
+                        }
+                    }
                 }
         }
         .frame(maxWidth: ChatControlMetrics.maximumContentWidth).frame(maxWidth: .infinity)
+    }
+
+    private func requestAttachmentPicker(_ picker: ComposerAttachmentPicker) {
+        guard !composerOptions.isApplying else { return }
+        withAnimation(ComposerOptionsMetrics.animation(reduceMotion: reduceMotion)) {
+            composerOptions.requestPicker(picker)
+        }
+    }
+
+    private func composerExpansionChanged(_ expanded: Bool) {
+        if !hasObservedComposerExpansion {
+            hasObservedComposerExpansion = true
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { composerExpanded = expanded }
+        } else {
+            composerExpanded = expanded
+        }
     }
 
     private var nativeHistoryControls: some View {
@@ -296,7 +344,10 @@ struct SessionChatView: View, Equatable {
     }
 
     private var takeoverPill: some View {
-        Button { pendingTakeover = true } label: {
+        Button {
+            session.composer.isFocused = false
+            pendingTakeover = true
+        } label: {
             Label(String(localized: "接管会话以继续交互"), appSymbol: "hand.raised")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AppTheme.primaryText(colorScheme))

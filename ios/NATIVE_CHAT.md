@@ -21,10 +21,15 @@ Semantic error and availability colors remain separate from the primary color.
   sending; the client does not force the Chinese input method to commit a guess.
 - The editor grows to `min(160, max(72, availableHeight * 0.30))` points, then
   scrolls internally. Controls preserve at least a 44-point touch target.
-- The plus button opens a Liquid Glass options sheet with contrasting, borderless
-  photo/file tiles and model/permission rows. Secondary selection pages use native
-  lists and expand to the large detent. A picker is presented from the persistent
-  composer host only after the options sheet finishes dismissing.
+- The plus and send buttons share a 36-point visible circle, a 44-point touch
+  target and an 18-point icon; the stop glyph uses 13 points. The plus turns into
+  an X while the options drawer is open. The drawer first appears beneath the
+  composer as a compact floating sheet, then sits above the composer while
+  dragged upward and can expand to the full available height. Dragging it below
+  the compact position moves the composer down with it. Model and permission
+  pages use the same drawer, expand it automatically and collapse it on back.
+  A picker is presented from the persistent composer host only after the drawer
+  finishes dismissing.
 - Photo/file imports allow at most five attachments of 25 MiB each. Existing
   sessions upload attachments through the session resource; creation uses the
   backend's inline first-message attachment contract. Downloads are explicit.
@@ -117,10 +122,12 @@ Semantic error and availability colors remain separate from the primary color.
   callbacks. Active interactions cancel queued following; a requested return with
   remaining cards finishes in reading mode. Removing the last interaction requests
   the new bottom. Loading older history retains its existing measured anchor.
-- The composer and approval dock use one native bottom `safeAreaInset`, which
-  owns both the dock's space and the scroll view's visible region. There is no
-  measured-height feedback into a second content margin. A constant 32-point
-  spacer provides breathing room.
+- The composer and approval dock are a real sibling below the timeline, not a
+  bottom `safeAreaInset` overlaid on scroll content. Expanding or collapsing
+  the dock resizes the timeline viewport and moves the conversation with it, so
+  records are never covered by the dock. There is no measured-height feedback
+  into a second content margin. A constant 32-point spacer provides breathing
+  room.
   The phone drawer applies the untransformed host's safe area (including keyboard)
   once, and suspends navigation throughout motion and while obscuring the detail.
   Resuming preserves reading intent and follows new content only when
@@ -229,8 +236,14 @@ Semantic error and availability colors remain separate from the primary color.
   toast rather than being mislabeled as offline. The existing 32-point timeline
   tail stays as invisible scroll breathing room and visibility geometry.
   Sending/waiting/running feedback renders above the composer, outside the
-  scroll content, so it cannot read as a timeline record. There is no
-  first-token thinking label or phantom empty attachment gap.
+  scroll content, so it cannot read as a timeline record. Running feedback keeps
+  its elapsed time inline with the left-aligned status text. Tapping timeline
+  text or tool-call controls dismisses the composer keyboard without blocking
+  their actions or scrolling; changing takeover also finishes editing first.
+  The timeline and dock are siblings in the page's vertical layout, so composer
+  expansion and collapse resize the scroll viewport instead of floating over
+  the last records.
+  There is no first-token thinking label or phantom empty attachment gap.
   A right-hand glass button group contains Files and a details menu; Files opens
   the shared file manager and is not duplicated in the menu. New Session remains
   in the sidebar. The sidebar header contains the wordmark, with no search button,
@@ -764,7 +777,18 @@ keyboard layout and real mobile-network behavior still need manual validation:
     so a 48-point footer and a paragraph reflow cannot be mistaken for each other.
     Repeat while reading in the middle and while streaming. Expand/collapse the
     composer, show/dismiss the keyboard and respond to approval cards; check the
-    bottom margin is applied once and that a manual upward scroll is respected.
+    timeline resizes instead of passing beneath the composer, the bottom margin
+    is applied once and a manual upward scroll is respected. Tap selectable
+    message text and tool controls to dismiss the keyboard, then tap blank
+    composer space and confirm focus stays active.
+    Open the options drawer: confirm it begins below the composer, the composer
+    button becomes an X, and dragging upward places the drawer over the composer
+    until it reaches the full content height. Drag downward to verify the drawer
+    collapses, tracks the composer, and closes beyond the threshold. Check the
+    scrim, expanded close button, model/permission back path, automatic expansion
+    into those pages, and that a photo/file picker opens only after the drawer is
+    gone. Compare the plus/X and send circles at 36 points with 44-point hit areas
+    and 18-point icons in light, dark, and large Dynamic Type.
     The column width should remain constant during fractional drawer movement;
     check both the live drag and spring settlement, then tap the visible card to
     close the drawer and verify normal text selection, scrolling and composer taps.

@@ -7,6 +7,8 @@ struct ChatComposer: View {
     var canSend = true
     var canStop = true
     var isBusy = false
+    var optionsPresented = false
+    var optionsBusy = false
     var placeholder = String(localized: "询问 Agents")
     let maximumEditorHeight: CGFloat
     let controls: ChatControlMetrics
@@ -21,6 +23,9 @@ struct ChatComposer: View {
     /// Reports draft mutations from this subtree only. Persisting the draft
     /// must not make the page root observe the editor's text.
     var onDraftChange: () -> Void = {}
+    /// Reports only the collapsed/expanded layout state to avoid making the
+    /// page root observe every keystroke through `draft.text`.
+    var onExpansionChange: (Bool) -> Void = { _ in }
     /// While the Agent runs and messages can queue, a typed draft is sent to
     /// the queue; an empty draft still stops the turn.
     var queueMode = false
@@ -44,6 +49,9 @@ struct ChatComposer: View {
         // the draft from the page root re-evaluated the whole conversation.
         .onChange(of: draft.text) { _, _ in onDraftChange() }
         .onChange(of: draft.attachments) { _, _ in onDraftChange() }
+        .onChange(of: draft.isExpanded, initial: true) { _, expanded in
+            onExpansionChange(expanded)
+        }
     }
 
     private var composerSurface: some View {
@@ -73,12 +81,30 @@ struct ChatComposer: View {
     private var leadingControls: some View {
         HStack(spacing: 8) {
             Button(action: onOptions) {
-                AppSymbol("plus", size: 24)
+                AppSymbol(optionsPresented ? "xmark" : "plus", size: controls.controlIconSize)
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(AppTheme.primaryText(colorScheme))
+                    .frame(width: controls.sendDiameter, height: controls.sendDiameter)
+                    .background(
+                        Circle().fill(optionsPresented
+                            ? AppTheme.sidebarSelectionFill(colorScheme)
+                            : AppTheme.groupedFill(colorScheme))
+                    )
+                    .overlay {
+                        Circle().strokeBorder(
+                            AppTheme.secondaryControlStroke(colorScheme),
+                            lineWidth: 0.8
+                        )
+                    }
                     .frame(width: controls.touchTarget, height: controls.touchTarget)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "附件与对话选项"))
+            .disabled(optionsBusy)
+            .opacity(optionsBusy ? 0.45 : 1)
+            .accessibilityLabel(optionsPresented
+                ? String(localized: "关闭")
+                : String(localized: "附件与对话选项"))
             .accessibilityIdentifier("chat.composer.options")
         }
     }
@@ -120,7 +146,11 @@ struct ChatComposer: View {
         HStack(spacing: 5) {
             Toggle("", isOn: Binding(
                 get: { enabled },
-                set: onTakeoverChange
+                set: { next in
+                    editor.finishEditing()
+                    draft.isFocused = false
+                    onTakeoverChange(next)
+                }
             ))
             .labelsHidden()
             .toggleStyle(.switch)
@@ -140,7 +170,10 @@ struct ChatComposer: View {
 
     private var sendButton: some View {
         Button(action: showsStop ? onStop : onSend) {
-            AppSymbol(showsStop ? "stop.fill" : "arrow.up", size: showsStop ? 13 : 18)
+            AppSymbol(
+                showsStop ? "stop.fill" : "arrow.up",
+                size: showsStop ? controls.stopIconSize : controls.controlIconSize
+            )
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(AppTheme.primaryControlForeground(colorScheme))
                 .frame(width: controls.sendDiameter, height: controls.sendDiameter)

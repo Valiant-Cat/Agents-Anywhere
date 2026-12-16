@@ -6,43 +6,32 @@ import UniformTypeIdentifiers
 /// picker hosts. Only the commit action and capability facts differ.
 struct ChatComposerDock: View {
     @Bindable var draft: ComposerDraft
-    let settings: ConversationSettings
     let maximumEditorHeight: CGFloat
     let controls: ChatControlMetrics
+    let options: ComposerOptionsController
+    let availableHeight: CGFloat
     var canSend = true
-    var canAttach = true
-    var canSelectModel = true
-    var canSelectPermission = true
     var isStreaming = false
     var canStop = true
     var isBusy = false
     var placeholder = String(localized: "询问 Agents")
-    var isLoadingSettings = false
-    var settingsError: String?
     var sessionChat: SessionChatModel?
     var takeoverBusy = false
     var onTakeoverChange: (Bool) -> Void = { _ in }
     let onSend: (String) async -> Void
     var onStop: () async -> Void = {}
-    var onLoadSettings: () async -> Void = {}
-    var onApplySettings: () async -> Bool = { true }
-    var applyError: () -> String? = { nil }
     var onDraftChange: () -> Void = {}
+    var onExpansionChange: (Bool) -> Void = { _ in }
     var queueMode = false
     var alternativeDeliveries: [V2MessageDelivery] = []
     var onSendWith: (String, V2MessageDelivery) async -> Void = { _, _ in }
 
     @State private var editor = ComposerEditorController()
-    @State private var showsOptions = false
-    @State private var pendingPicker: AttachmentPicker?
-    @State private var picker: AttachmentPicker?
     @State private var photos: [PhotosPickerItem] = []
     @State private var attachmentError: String?
     @State private var isSending = false
-    @State private var importCount = 0
     @State private var commandMenu = CommandMenuState()
-
-    private enum AttachmentPicker { case photos, files }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,21 +39,31 @@ struct ChatComposerDock: View {
                 CommandSuggestionPanel(chat: sessionChat, draft: draft, menu: $commandMenu)
             }
             ChatComposer(draft: draft, editor: editor, isStreaming: isStreaming,
-                canSend: canSend, canStop: canStop, isBusy: isBusy || isSending || importCount > 0,
+                canSend: canSend, canStop: canStop,
+                isBusy: isBusy || isSending || options.importCount > 0,
+                optionsPresented: options.isPresented,
+                optionsBusy: options.isApplying,
                 placeholder: placeholder,
                 maximumEditorHeight: maximumEditorHeight, controls: controls,
                 onSend: send, onStop: { Task { await onStop() } },
-                onOptions: { showsOptions = true },
+                onOptions: toggleOptions,
                 takeoverEnabled: sessionChat?.session.metadata?.takeover,
                 canChangeTakeover: sessionChat?.canChangeTakeover == true && !takeoverBusy,
                 onTakeoverChange: onTakeoverChange,
                 goalDraftActive: sessionChat?.goalMode == true,
                 onCancelGoalDraft: { sessionChat?.goalMode = false },
                 onDraftChange: onDraftChange,
+                onExpansionChange: onExpansionChange,
                 queueMode: queueMode, alternativeDeliveries: alternativeDeliveries,
                 onSendWith: { send($0) })
+            if options.isPresented {
+                Color.clear
+                    .frame(height: options.reservedHeight)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
-        .onChange(of: sessionChat?.optionsRequest) { _, _ in showsOptions = true }
+        .onChange(of: sessionChat?.optionsRequest) { _, _ in openOptions() }
         .frame(maxWidth: ChatControlMetrics.maximumContentWidth)
         .frame(maxWidth: .infinity)
         .background {
@@ -75,19 +74,12 @@ struct ChatComposerDock: View {
                     allowsMultipleSelection: true, onCompletion: importFiles)
             }
         }
-        .sheet(isPresented: $showsOptions, onDismiss: presentPicker) {
-            ComposerOptionsSheet(settings: settings,
-                onPhotos: { queue(.photos) }, onFiles: { queue(.files) },
-                canAttach: canAttach && draft.attachments.count < 5 && importCount == 0,
-                canSelectModel: canSelectModel, canSelectPermission: canSelectPermission,
-                isLoading: isLoadingSettings, loadingError: settingsError,
-                onReload: onLoadSettings, onApply: onApplySettings, applyError: applyError, sessionChat: sessionChat)
-                .task(id: "\(canSelectModel):\(canSelectPermission)") { await onLoadSettings() }
-        }
         .onChange(of: photos) { _, items in importPhotos(items) }
+        .task(id: options.pendingPicker) { await presentPendingPicker() }
         .onDisappear {
             editor.finishEditing()
             draft.isFocused = false
+            options.close()
         }
         .alert(String(localized: "无法添加附件"), isPresented: Binding(get: { attachmentError != nil }, set: { if !$0 { attachmentError = nil } })) {
             Button(String(localized: "好"), role: .cancel) { attachmentError = nil }
@@ -97,7 +89,8 @@ struct ChatComposerDock: View {
     private func send() { send(nil) }
 
     private func send(_ delivery: V2MessageDelivery?) {
-        guard !isSending, !isBusy, importCount == 0, canSend, !isStreaming || queueMode else { return }
+        guard !isSending, !isBusy, options.importCount == 0, canSend,
+              !isStreaming || queueMode else { return }
         isSending = true
         Task { @MainActor in
             defer { isSending = false }
@@ -106,13 +99,55 @@ struct ChatComposerDock: View {
         }
     }
 
-    private func queue(_ next: AttachmentPicker) { pendingPicker = next; showsOptions = false }
-    private func presentPicker() {
-        guard let next = pendingPicker else { return }
-        pendingPicker = nil; picker = next
+    private var drawerAnimation: Animation? {
+        ComposerOptionsMetrics.animation(reduceMotion: reduceMotion)
     }
-    private func pickerBinding(_ value: AttachmentPicker) -> Binding<Bool> {
-        Binding(get: { picker == value }, set: { if $0 { picker = value } else if picker == value { picker = nil } })
+
+    private func toggleOptions() {
+        guard !options.isApplying else { return }
+        editor.finishEditing()
+        draft.isFocused = false
+        withAnimation(drawerAnimation) {
+            if options.isPresented {
+                options.close()
+            } else {
+                options.open(reserving: ComposerOptionsMetrics.compactHeight(for: availableHeight))
+            }
+        }
+    }
+
+    private func openOptions() {
+        guard !options.isPresented, !options.isApplying else { return }
+        editor.finishEditing()
+        draft.isFocused = false
+        withAnimation(drawerAnimation) {
+            options.open(reserving: ComposerOptionsMetrics.compactHeight(for: availableHeight))
+        }
+    }
+
+    private func presentPendingPicker() async {
+        guard let next = options.pendingPicker, !options.isPresented else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(340))
+        } catch {
+            return
+        }
+        guard options.pendingPicker == next, !options.isPresented else { return }
+        options.pendingPicker = nil
+        options.picker = next
+    }
+
+    private func pickerBinding(_ value: ComposerAttachmentPicker) -> Binding<Bool> {
+        Binding(
+            get: { options.picker == value },
+            set: { presented in
+                if presented {
+                    options.picker = value
+                } else if options.picker == value {
+                    options.picker = nil
+                }
+            }
+        )
     }
 
     private func append(name: String, data: Data, mediaType: String) async {
@@ -128,9 +163,9 @@ struct ChatComposerDock: View {
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
-        importCount += 1
+        options.importCount += 1
         Task { @MainActor in
-            defer { importCount -= 1; photos = [] }
+            defer { options.importCount -= 1; photos = [] }
             for item in items {
                 do {
                     guard let data = try await item.loadTransferable(type: Data.self) else { continue }
@@ -145,9 +180,9 @@ struct ChatComposerDock: View {
     private func importFiles(_ result: Result<[URL], Error>) {
         do {
             let urls = try result.get()
-            importCount += 1
+            options.importCount += 1
             Task { @MainActor in
-                defer { importCount -= 1 }
+                defer { options.importCount -= 1 }
                 for url in urls.prefix(5) {
                     do {
                         let file = try await Task.detached(priority: .userInitiated) { try ImportedChatFile.read(url) }.value

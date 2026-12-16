@@ -34,17 +34,13 @@ private struct RuntimeElapsedActivity: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
+            let status = String(localized: "\(runtime) 正在处理任务…")
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
-                Text(String(localized: "\(runtime) 正在处理任务…"))
+                Text(verbatim: "\(status) · \(elapsedClock(context.date.timeIntervalSince(startedAt)))")
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                Text("·")
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-                Text(elapsedClock(context.date.timeIntervalSince(startedAt)))
                     .monospacedDigit()
-                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
             }
             .font(.footnote)
             .foregroundStyle(.secondary)

@@ -15,6 +15,8 @@ struct ChatControlMetrics {
 
     var touchTarget: CGFloat { max(44, diameter - 4) }
     var sendDiameter: CGFloat { touchTarget - 8 }
+    var controlIconSize: CGFloat { 18 }
+    var stopIconSize: CGFloat { 13 }
     var collapsedInset: CGFloat { (diameter - touchTarget) / 2 }
     var collapsedCornerRadius: CGFloat { diameter / 2 }
     var expandedCornerRadius: CGFloat { diameter / 2 + 2 }

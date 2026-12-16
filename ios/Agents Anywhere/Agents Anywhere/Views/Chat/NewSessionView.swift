@@ -15,7 +15,9 @@ struct NewSessionView: View, Equatable {
     @State private var showsTarget = false
     @State private var showsWorkspace = false
     @State private var showsFiles = false
+    @State private var composerOptions = ComposerOptionsController()
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmsRetry = false
     @AppStorage(ProjectSidebarPreferences.sessionListKey) private var showsSessionList = false
     @ScaledMetric(relativeTo: .body) private var bodyLineHeight: CGFloat = 22
@@ -30,45 +32,86 @@ struct NewSessionView: View, Equatable {
 
     var body: some View {
         GeometryReader { geometry in
-            GeometryReader { viewport in
-                ScrollView {
-                    NewSessionContentLayout(viewportHeight: max(0, viewport.size.height - 48)) {
-                        NewSessionWelcomeView(deviceName: model.connector?.name,
-                            agentName: model.runtime?.sessionDisplayName,
-                            onChooseTarget: chooseTarget)
-                        statusContent
+            ZStack(alignment: .bottom) {
+                GeometryReader { viewport in
+                    ScrollView {
+                        NewSessionContentLayout(viewportHeight: max(0, viewport.size.height - 48)) {
+                            NewSessionWelcomeView(deviceName: model.connector?.name,
+                                agentName: model.runtime?.sessionDisplayName,
+                                onChooseTarget: chooseTarget)
+                            statusContent
+                        }
+                            .padding(24)
+                            .frame(maxWidth: 760)
+                            .frame(maxWidth: .infinity)
+                            .dismissComposerOnBackgroundTap(model.draft)
+                            .background { ChatPageScrollEdge() }
                     }
-                        .padding(24)
-                        .frame(maxWidth: 760)
-                        .frame(maxWidth: .infinity)
-                        .dismissComposerOnBackgroundTap(model.draft)
-                        .background { ChatPageScrollEdge() }
+                    .scrollDismissesKeyboard(.never)
+                    .dismissComposerOnBackgroundTap(model.draft)
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .refreshable { await refresh() }
                 }
-                .scrollDismissesKeyboard(.never)
-                .dismissComposerOnBackgroundTap(model.draft)
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .refreshable { await refresh() }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    // 跟随输入区玻璃边缘，并略微向内偏移以保持平衡。
-                    workspaceButton
-                        .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
-                        .padding(.leading, 6)
-                        .padding(.bottom, 6)
-                if model.goalCreation {HStack{Text(String(localized:"目标"));Button {model.goalCreation=false} label:{Image(systemName:"xmark")}.accessibilityLabel(String(localized:"退出目标输入"))}.font(.caption).padding(.horizontal)}
-                if model.planningCreation { Text(String(localized: "新会话将使用计划模式")).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
-                ChatComposerDock(draft: model.draft, settings: model.settings,
-                    maximumEditorHeight: min(160, max(72, geometry.size.height * 0.30)), controls: controls,
-                    canSend: model.canCreate, canAttach: model.canAttach && model.prepared != nil,
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // 跟随输入区玻璃边缘，并略微向内偏移以保持平衡。
+                        workspaceButton
+                            .padding(.horizontal, ChatControlMetrics.composerHorizontalInset)
+                            .padding(.leading, 6)
+                            .padding(.bottom, 6)
+                        if model.goalCreation {
+                            HStack {
+                                Text(String(localized: "目标"))
+                                Button { model.goalCreation = false } label: {
+                                    Image(systemName: "xmark")
+                                }
+                                .accessibilityLabel(String(localized: "退出目标输入"))
+                            }
+                            .font(.caption)
+                            .padding(.horizontal)
+                        }
+                        if model.planningCreation {
+                            Text(String(localized: "新会话将使用计划模式"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal)
+                        }
+                        ChatComposerDock(draft: model.draft,
+                            maximumEditorHeight: min(160, max(72, geometry.size.height * 0.30)),
+                            controls: controls,
+                            options: composerOptions,
+                            availableHeight: geometry.size.height,
+                            canSend: model.canCreate,
+                            isBusy: model.isCreating,
+                            onSend: { text in
+                                if let session = await model.create(text: text) {
+                                    onCreated(session)
+                                }
+                            },
+                            onDraftChange: { model.scheduleDraftSave() })
+                    }
+                    .frame(maxWidth: ChatControlMetrics.maximumContentWidth)
+                    .frame(maxWidth: .infinity)
+                }
+
+                ComposerOptionsDrawer(
+                    availableHeight: geometry.size.height,
+                    settings: model.settings,
+                    options: composerOptions,
+                    onPhotos: { requestAttachmentPicker(.photos) },
+                    onFiles: { requestAttachmentPicker(.files) },
+                    canAttach: model.canAttach
+                        && model.prepared != nil
+                        && model.draft.attachments.count < 5
+                        && composerOptions.importCount == 0,
                     canSelectModel: model.prepared?.capabilities.allows("catalog.model") == true,
                     canSelectPermission: model.prepared?.capabilities.allows("catalog.permission") == true,
-                    isBusy: model.isCreating, isLoadingSettings: model.isPreparing,
-                    onSend: { text in if let session = await model.create(text: text) { onCreated(session) } },
-                    onApplySettings: { model.saveSelections(); return true },
-                    onDraftChange: { model.scheduleDraftSave() })
-                }
-                .frame(maxWidth: ChatControlMetrics.maximumContentWidth).frame(maxWidth: .infinity)
+                    isLoading: model.isPreparing,
+                    onApply: {
+                        model.saveSelections()
+                        return true
+                    }
+                )
             }
         }
         .task { if let session = await model.resumeWorkflow() { onCreated(session) } }
@@ -179,6 +222,13 @@ struct NewSessionView: View, Equatable {
     private func chooseTarget() {
         model.draft.isFocused = false
         showsTarget = true
+    }
+
+    private func requestAttachmentPicker(_ picker: ComposerAttachmentPicker) {
+        guard !composerOptions.isApplying else { return }
+        withAnimation(ComposerOptionsMetrics.animation(reduceMotion: reduceMotion)) {
+            composerOptions.requestPicker(picker)
+        }
     }
 
     @ViewBuilder private var connectionStatus: some View {
