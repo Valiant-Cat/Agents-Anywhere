@@ -95,13 +95,6 @@ struct ComposerOptionsDrawer: View {
     private enum Page: Equatable {
         case models
         case permissions
-
-        var title: String {
-            switch self {
-            case .models: String(localized: "模型")
-            case .permissions: String(localized: "权限")
-            }
-        }
     }
 
     private var compactHeight: CGFloat {
@@ -120,13 +113,11 @@ struct ComposerOptionsDrawer: View {
         let expansion = drawerHeight <= compactHeight
             ? 0
             : min(1, (drawerHeight - compactHeight) / max(1, expandedHeight - compactHeight))
-        let bottomBleed = max(0, bottomSafeAreaInset) * expansion
-        let bottomGap = 10 * (1 - expansion)
-        let cardHeight = max(0, drawerHeight - bottomGap + bottomBleed)
+        let bottomBleed = options.isPresented ? max(0, bottomSafeAreaInset) : 0
+        let cardHeight = max(0, drawerHeight + bottomBleed)
         let horizontalGap = 12 * (1 - expansion)
         let topRadius = 28 - 6 * expansion
-        let bottomRadius = 20 * (1 - expansion)
-        let shape = drawerShape(topRadius: topRadius, bottomRadius: bottomRadius)
+        let shape = drawerShape(topRadius: topRadius)
 
         ZStack(alignment: .bottom) {
             if options.isPresented, expansion > 0.01 {
@@ -141,7 +132,6 @@ struct ComposerOptionsDrawer: View {
 
             drawerCard(height: cardHeight, shape: shape, bottomContentInset: bottomBleed)
                 .padding(.horizontal, horizontalGap)
-                .padding(.bottom, bottomGap)
                 .offset(y: bottomBleed)
                 .frame(maxWidth: ChatControlMetrics.maximumContentWidth, alignment: .bottom)
                 .opacity(options.isPresented && cardHeight > 0.5 ? 1 : 0)
@@ -227,11 +217,11 @@ struct ComposerOptionsDrawer: View {
             }
     }
 
-    private func drawerShape(topRadius: CGFloat, bottomRadius: CGFloat) -> UnevenRoundedRectangle {
+    private func drawerShape(topRadius: CGFloat) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(
             topLeadingRadius: topRadius,
-            bottomLeadingRadius: bottomRadius,
-            bottomTrailingRadius: bottomRadius,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
             topTrailingRadius: topRadius,
             style: .continuous
         )
@@ -243,14 +233,9 @@ struct ComposerOptionsDrawer: View {
                 .fill(Color.secondary.opacity(0.34))
                 .frame(width: 36, height: 5)
                 .padding(.top, 8)
-                .padding(.bottom, 3)
+                .padding(.bottom, hasHeaderControls ? 3 : 9)
 
-            ZStack {
-                Text(page?.title ?? String(localized: "对话选项"))
-                    .font(.headline)
-                    .lineLimit(1)
-                    .padding(.horizontal, 52)
-
+            if hasHeaderControls {
                 HStack(spacing: 0) {
                     if page != nil {
                         Button(action: goBack) {
@@ -278,11 +263,15 @@ struct ComposerOptionsDrawer: View {
                     }
                 }
                 .padding(.horizontal, 6)
+                .frame(height: 44)
             }
-            .frame(height: 44)
         }
         .contentShape(Rectangle())
         .simultaneousGesture(dragGesture)
+    }
+
+    private var hasHeaderControls: Bool {
+        page != nil || isExpanded
     }
 
     @ViewBuilder private var pageContent: some View {
