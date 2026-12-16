@@ -229,6 +229,34 @@ function includedResource(included, type, id) {
   return included.find((item) => item.type === type && item.id === id) ?? null;
 }
 
+export function nextBuildNumber(builds) {
+  let maximum = 0;
+  for (const build of builds) {
+    const raw = String(build?.attributes?.version ?? "").trim();
+    const match = raw.match(/^([1-9]\d{0,3})(?:\.\d{1,2}){0,2}$/);
+    if (!match) continue;
+    maximum = Math.max(maximum, Number(match[1]));
+  }
+  if (maximum >= 9999) {
+    throw new Error("无法为 TestFlight 分配更大的四位主构建号");
+  }
+  return `${maximum + 1}.1`;
+}
+
+export async function resolveNextBuildNumber({
+  request,
+  appId,
+  marketingVersion,
+}) {
+  const builds = await pagedItems(request, "/builds", {
+    "filter[app]": appId,
+    "filter[preReleaseVersion.version]": marketingVersion,
+    "fields[builds]": "version",
+    limit: "200",
+  });
+  return nextBuildNumber(builds);
+}
+
 async function versionHasApprovedBuild(request, { appId, marketingVersion }) {
   const response = await request("GET", "/builds", {
     query: {
@@ -518,12 +546,22 @@ async function main() {
     baseUrl: APIBase,
   });
   const app = await findApp(client.request, requiredEnv("IOS_BUNDLE_ID"));
+  const marketingVersion = requiredEnv("IOS_MARKETING_VERSION");
+  if (process.argv.includes("--next-build-number")) {
+    console.log(
+      await resolveNextBuildNumber({
+        request: client.request,
+        appId: app.id,
+        marketingVersion,
+      }),
+    );
+    return;
+  }
   const group = await findExternalGroup(
     client.request,
     app.id,
     process.env.TESTFLIGHT_EXTERNAL_GROUP || "",
   );
-  const marketingVersion = requiredEnv("IOS_MARKETING_VERSION");
   const buildNumber = requiredEnv("IOS_BUILD_NUMBER");
   const result = await ensureExternalTesting({
     request: client.request,

@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   createAscToken,
   ensureExternalTesting,
+  nextBuildNumber,
+  resolveNextBuildNumber,
   selectExternalGroup,
 } from "./testflight-promote.mjs";
 
@@ -178,6 +180,50 @@ test("selectExternalGroup supports selector and rejects ambiguous groups", () =>
     () => selectExternalGroup(groups, "不存在"),
     /未找到/,
   );
+});
+
+test("nextBuildNumber increments beyond existing builds for the same version", () => {
+  const builds = ["29.1", "28.9", "13.2", "invalid", ""].map((version) => ({
+    attributes: { version },
+  }));
+  assert.equal(nextBuildNumber(builds), "30.1");
+  assert.equal(nextBuildNumber([]), "1.1");
+  assert.throws(
+    () => nextBuildNumber([{ attributes: { version: "9999.1" } }]),
+    /四位主构建号/,
+  );
+});
+
+test("resolveNextBuildNumber reads every page for the TestFlight version", async () => {
+  const calls = [];
+  const request = async (method, path, options = {}) => {
+    calls.push({ method, path, query: options.query });
+    if (calls.length === 1) {
+      return {
+        data: [{ attributes: { version: "29.1" } }],
+        links: { next: "https://next.example/builds?page=2" },
+      };
+    }
+    return {
+      data: [{ attributes: { version: "30.1" } }],
+      links: {},
+    };
+  };
+
+  assert.equal(
+    await resolveNextBuildNumber({
+      request,
+      appId: "app-1",
+      marketingVersion: "2.2.10016",
+    }),
+    "31.1",
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(
+    calls[0].query["filter[preReleaseVersion.version]"],
+    "2.2.10016",
+  );
+  assert.equal(calls[1].path, "https://next.example/builds?page=2");
 });
 
 test("ensureExternalTesting attaches and submits a processed build", async () => {
