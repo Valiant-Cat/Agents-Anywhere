@@ -9,9 +9,8 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_API_BASE = "https://api.appstoreconnect.apple.com/v1";
-const DEFAULT_TIMEOUT_SECONDS = 45 * 60;
+const DEFAULT_TIMEOUT_SECONDS = 90 * 60;
 const DEFAULT_INTERVAL_SECONDS = 15;
-const DEFAULT_REUSE_REVIEW_WAIT_SECONDS = 5 * 60;
 
 const REVIEW_ACTIVE_STATES = new Set([
   "WAITING_FOR_BETA_REVIEW",
@@ -19,6 +18,17 @@ const REVIEW_ACTIVE_STATES = new Set([
   "BETA_APPROVED",
   "IN_BETA_TESTING",
   "READY_FOR_BETA_TESTING",
+]);
+
+const AUTO_APPROVED_STATES = new Set([
+  "READY_FOR_BETA_TESTING",
+  "BETA_APPROVED",
+  "IN_BETA_TESTING",
+]);
+
+const ACTIVE_REVIEW_STATES = new Set([
+  "WAITING_FOR_BETA_REVIEW",
+  "IN_BETA_REVIEW",
 ]);
 
 const EXTERNAL_FAILURE_STATES = new Set([
@@ -388,7 +398,6 @@ export async function ensureExternalTesting({
   group,
   timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000,
   intervalMs = DEFAULT_INTERVAL_SECONDS * 1000,
-  reuseReviewWaitMs = DEFAULT_REUSE_REVIEW_WAIT_SECONDS * 1000,
   now = Date.now,
   sleep = defaultSleep,
   log = console.log,
@@ -409,9 +418,6 @@ export async function ensureExternalTesting({
     appId,
     marketingVersion,
   });
-  const reuseReviewDeadline = approvedVersion
-    ? now() + reuseReviewWaitMs
-    : 0;
   const addedToGroup = await addBuildToGroup(request, group.id, build);
 
   while (true) {
@@ -419,15 +425,54 @@ export async function ensureExternalTesting({
       (await findBuild(request, { appId, marketingVersion, buildNumber })) ??
       build;
     if (build.submission) {
+      const reviewState =
+        build.submission.attributes?.betaReviewState ?? "UNKNOWN";
+      if (approvedVersion && reviewState !== "APPROVED") {
+        throw new Error(
+          `已审核版本 ${marketingVersion} 的构建 (${buildNumber}) 出现新的待审核提交：${reviewState}`,
+        );
+      }
       return {
         status: addedToGroup ? "attached_existing_review" : "already_external",
         buildId: build.id,
         groupId: group.id,
-        reviewState:
-          build.submission.attributes?.betaReviewState ?? "UNKNOWN",
+        reviewState,
         externalState: build.externalState,
       };
     }
+    if (EXTERNAL_FAILURE_STATES.has(build.externalState)) {
+      throw new Error(
+        `构建 ${marketingVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
+      );
+    }
+
+    if (approvedVersion) {
+      if (AUTO_APPROVED_STATES.has(build.externalState)) {
+        return {
+          status: "already_in_review_or_testing",
+          buildId: build.id,
+          groupId: group.id,
+          reviewState: null,
+          externalState: build.externalState,
+        };
+      }
+      if (ACTIVE_REVIEW_STATES.has(build.externalState)) {
+        throw new Error(
+          `已审核版本 ${marketingVersion} 的构建 (${buildNumber}) 进入了新的审核状态：${build.externalState}`,
+        );
+      }
+      if (now() >= deadline) {
+        throw new Error(
+          `已审核版本 ${marketingVersion} 未在限定时间内自动放行构建 (${buildNumber})，未提交新的 Beta App Review`,
+        );
+      }
+      log(
+        `等待已审核版本 ${marketingVersion} 自动放行构建 (${buildNumber})`,
+      );
+      await sleep(intervalMs);
+      continue;
+    }
+
     if (REVIEW_ACTIVE_STATES.has(build.externalState)) {
       return {
         status: "already_in_review_or_testing",
@@ -437,19 +482,7 @@ export async function ensureExternalTesting({
         externalState: build.externalState,
       };
     }
-    if (EXTERNAL_FAILURE_STATES.has(build.externalState)) {
-      throw new Error(
-        `构建 ${marketingVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
-      );
-    }
     if (build.externalState === "READY_FOR_BETA_SUBMISSION") {
-      if (now() < reuseReviewDeadline) {
-        log(
-          `等待已审核版本 ${marketingVersion} 自动放行构建 (${buildNumber})`,
-        );
-        await sleep(intervalMs);
-        continue;
-      }
       const submission = await submitForBetaReview(request, build.id);
       return {
         status: "submitted",
@@ -505,10 +538,6 @@ async function main() {
     intervalMs: envInteger(
       "TESTFLIGHT_POLL_INTERVAL_SECONDS",
       DEFAULT_INTERVAL_SECONDS,
-    ) * 1000,
-    reuseReviewWaitMs: envInteger(
-      "TESTFLIGHT_REUSE_REVIEW_WAIT_SECONDS",
-      DEFAULT_REUSE_REVIEW_WAIT_SECONDS,
     ) * 1000,
   });
   console.log(

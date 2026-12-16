@@ -294,7 +294,6 @@ test("ensureExternalTesting is idempotent for a live external build", async () =
 test("ensureExternalTesting reuses an approved TestFlight release line", async () => {
   const calls = [];
   let buildReads = 0;
-  let currentTime = 0;
   const request = async (method, path, options = {}) => {
     calls.push({ method, path, body: options.body });
     if (method === "GET" && path === "/builds") {
@@ -330,11 +329,7 @@ test("ensureExternalTesting reuses an approved TestFlight release line", async (
     },
     timeoutMs: 10_000,
     intervalMs: 1,
-    reuseReviewWaitMs: 100,
-    now: () => currentTime,
-    sleep: async () => {
-      currentTime += 50;
-    },
+    sleep: async () => {},
     log: () => {},
   });
 
@@ -350,7 +345,7 @@ test("ensureExternalTesting reuses an approved TestFlight release line", async (
   );
 });
 
-test("ensureExternalTesting submits after the reuse wait expires", async () => {
+test("ensureExternalTesting never submits when an approved TestFlight release line does not auto-approve", async () => {
   const calls = [];
   let currentTime = 0;
   const request = async (method, path, options = {}) => {
@@ -362,42 +357,34 @@ test("ensureExternalTesting submits after the reuse wait expires", async () => {
         groupIds: ["external-1"],
       });
     }
-    if (method === "POST" && path === "/betaAppReviewSubmissions") {
-      return {
-        data: {
-          type: "betaAppReviewSubmissions",
-          id: "submission-1",
-          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
-        },
-      };
-    }
     throw new Error(`unexpected ${method} ${path}`);
   };
 
-  const result = await ensureExternalTesting({
-    request,
-    appId: "app-1",
-    marketingVersion: "2.2.10016",
-    buildNumber: "37.1",
-    group: {
-      id: "external-1",
-      attributes: { name: "外部测试", isInternalGroup: false },
-    },
-    timeoutMs: 10_000,
-    intervalMs: 1,
-    reuseReviewWaitMs: 100,
-    now: () => currentTime,
-    sleep: async () => {
-      currentTime += 200;
-    },
-    log: () => {},
-  });
-
-  assert.equal(result.status, "submitted");
-  assert.ok(
+  await assert.rejects(
+    ensureExternalTesting({
+      request,
+      appId: "app-1",
+      marketingVersion: "2.2.10016",
+      buildNumber: "37.1",
+      group: {
+        id: "external-1",
+        attributes: { name: "外部测试", isInternalGroup: false },
+      },
+      timeoutMs: 100,
+      intervalMs: 1,
+      now: () => currentTime,
+      sleep: async () => {
+        currentTime += 200;
+      },
+      log: () => {},
+    }),
+    /未在限定时间内自动放行/,
+  );
+  assert.equal(
     calls.some(
       (call) =>
         call.method === "POST" && call.path === "/betaAppReviewSubmissions",
     ),
+    false,
   );
 });
