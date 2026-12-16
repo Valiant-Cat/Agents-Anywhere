@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 const DEFAULT_API_BASE = "https://api.appstoreconnect.apple.com/v1";
 const DEFAULT_TIMEOUT_SECONDS = 45 * 60;
 const DEFAULT_INTERVAL_SECONDS = 15;
+const DEFAULT_REUSE_REVIEW_WAIT_SECONDS = 5 * 60;
 
 const REVIEW_ACTIVE_STATES = new Set([
   "WAITING_FOR_BETA_REVIEW",
@@ -218,6 +219,45 @@ function includedResource(included, type, id) {
   return included.find((item) => item.type === type && item.id === id) ?? null;
 }
 
+async function versionHasApprovedBuild(request, { appId, marketingVersion }) {
+  const response = await request("GET", "/builds", {
+    query: {
+      "filter[app]": appId,
+      "filter[preReleaseVersion.version]": marketingVersion,
+      include: "preReleaseVersion,betaAppReviewSubmission,buildBetaDetail",
+      "fields[preReleaseVersions]": "version",
+      "fields[buildBetaDetails]": "externalBuildState",
+      "fields[betaAppReviewSubmissions]": "betaReviewState",
+      limit: "200",
+    },
+  });
+  const included = response?.included ?? [];
+  return (response?.data ?? []).some((build) => {
+    if (build.attributes?.expired) return false;
+    const versionId = build.relationships?.preReleaseVersion?.data?.id;
+    const version = includedResource(
+      included,
+      "preReleaseVersions",
+      versionId,
+    )?.attributes?.version;
+    if (version !== marketingVersion) return false;
+    const submission = includedResource(
+      included,
+      "betaAppReviewSubmissions",
+      build.relationships?.betaAppReviewSubmission?.data?.id,
+    );
+    const detail = includedResource(
+      included,
+      "buildBetaDetails",
+      build.relationships?.buildBetaDetail?.data?.id,
+    );
+    return (
+      submission?.attributes?.betaReviewState === "APPROVED" ||
+      detail?.attributes?.externalBuildState === "IN_BETA_TESTING"
+    );
+  });
+}
+
 async function findBuild(request, { appId, marketingVersion, buildNumber }) {
   const response = await request("GET", "/builds", {
     query: {
@@ -348,6 +388,7 @@ export async function ensureExternalTesting({
   group,
   timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000,
   intervalMs = DEFAULT_INTERVAL_SECONDS * 1000,
+  reuseReviewWaitMs = DEFAULT_REUSE_REVIEW_WAIT_SECONDS * 1000,
   now = Date.now,
   sleep = defaultSleep,
   log = console.log,
@@ -364,6 +405,13 @@ export async function ensureExternalTesting({
     sleep,
     log,
   });
+  const approvedVersion = await versionHasApprovedBuild(request, {
+    appId,
+    marketingVersion,
+  });
+  const reuseReviewDeadline = approvedVersion
+    ? now() + reuseReviewWaitMs
+    : 0;
   const addedToGroup = await addBuildToGroup(request, group.id, build);
 
   while (true) {
@@ -395,6 +443,13 @@ export async function ensureExternalTesting({
       );
     }
     if (build.externalState === "READY_FOR_BETA_SUBMISSION") {
+      if (now() < reuseReviewDeadline) {
+        log(
+          `等待已审核版本 ${marketingVersion} 自动放行构建 (${buildNumber})`,
+        );
+        await sleep(intervalMs);
+        continue;
+      }
       const submission = await submitForBetaReview(request, build.id);
       return {
         status: "submitted",
@@ -450,6 +505,10 @@ async function main() {
     intervalMs: envInteger(
       "TESTFLIGHT_POLL_INTERVAL_SECONDS",
       DEFAULT_INTERVAL_SECONDS,
+    ) * 1000,
+    reuseReviewWaitMs: envInteger(
+      "TESTFLIGHT_REUSE_REVIEW_WAIT_SECONDS",
+      DEFAULT_REUSE_REVIEW_WAIT_SECONDS,
     ) * 1000,
   });
   console.log(

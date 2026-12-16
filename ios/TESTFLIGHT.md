@@ -17,6 +17,10 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 需要同时修改配置中的 `release_line` 和 `marketing_version`；两者不匹配时构建会回退到
 归档兼容版本，避免错误复用旧版本线。
 
+新构建加入外部测试组后，脚本会先等待 Apple 自动放行已审核版本线；默认等待 5 分钟，
+期间出现自动批准的审核记录或 `IN_BETA_TESTING` 状态就直接完成外测发布。只有超时后仍未
+自动放行时，才会回退到主动提交 Beta App Review。
+
 ## 配置
 
 在仓库 Actions Variables 设置：
