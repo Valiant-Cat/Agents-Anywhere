@@ -1,0 +1,66 @@
+{
+  "session": {
+    "connectorId": "device",
+    "connectorStatus": "online",
+    "cwd": "/workspace",
+    "id": "session",
+    "projectId": "project",
+    "runtime": "codex",
+    "runtimeId": "rti_work",
+    "runtimeName": "Work",
+    "runtimeType": "codex",
+    "status": "running",
+    "takeover": true,
+    "title": "统一移动端",
+    "unread": false,
+    "updatedSeq": 18
+  },
+  "state": {
+    "sessionId": "session",
+    "status": "running",
+    "updatedSeq": 18
+  },
+  "timeline": {
+    "hasMore": false,
+    "items": [
+      {
+        "content": {
+          "text": "继续处理"
+        },
+        "createdAt": "2026-12-12T09:00:00Z",
+        "id": "item-user",
+        "orderSeq": 17,
+        "revision": 1,
+        "role": "user",
+        "sessionId": "session",
+        "source": {
+          "clientMessageId": "client-live",
+          "runtime": "codex"
+        },
+        "status": "done",
+        "type": "message",
+        "updatedAt": "2026-12-12T09:00:00Z",
+        "updatedSeq": 17
+      },
+      {
+        "content": {
+          "text": "正在处理。"
+        },
+        "createdAt": "2026-12-12T09:00:01Z",
+        "id": "item-agent",
+        "orderSeq": 18,
+        "revision": 1,
+        "role": "assistant",
+        "sessionId": "session",
+        "source": {
+          "runtime": "codex"
+        },
+        "status": "done",
+        "type": "message",
+        "updatedAt": "2026-12-12T09:00:01Z",
+        "updatedSeq": 18
+      }
+    ],
+    "nextSeq": 18
+  }
+}

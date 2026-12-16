@@ -96,6 +96,18 @@ yarn workspace agents-anywhere-desktop-renderer test
 yarn workspace agents-anywhere-desktop-renderer protocol:check
 ```
 
+```bash
+cd flutter-client
+flutter pub get
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+```
+
+Flutter 移动端目前是并行试点，尚未接入主 CI；它需要 Flutter 3.35、Xcode iOS Platform
+和 Android SDK。Android debug 构建遇到 Flutter 中国镜像不可用时，可临时使用
+`FLUTTER_STORAGE_BASE_URL=https://storage.googleapis.com` 重试；不要把个人镜像或凭据写进仓库。
+
 Server 测试应使用隔离测试环境，不要把生产数据库 URL 带入测试进程。Headless 检查通过不代表真实安装、OAuth 回调或远程 Runtime 会话已验证；这些按变更影响单独记录。
 
 ### CI 入口与缓存
