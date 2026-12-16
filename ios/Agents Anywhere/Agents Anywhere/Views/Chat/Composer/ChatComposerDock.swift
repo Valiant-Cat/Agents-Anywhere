@@ -64,6 +64,10 @@ struct ChatComposerDock: View {
             }
         }
         .onChange(of: sessionChat?.optionsRequest) { _, _ in openOptions() }
+        .onChange(of: draft.isFocused) { _, focused in
+            guard focused else { return }
+            closeOptionsForEditing()
+        }
         .frame(maxWidth: ChatControlMetrics.maximumContentWidth)
         .frame(maxWidth: .infinity)
         .background {
@@ -122,6 +126,13 @@ struct ChatComposerDock: View {
         draft.isFocused = false
         withAnimation(drawerAnimation) {
             options.open(reserving: ComposerOptionsMetrics.compactHeight(for: availableHeight))
+        }
+    }
+
+    private func closeOptionsForEditing() {
+        guard options.isPresented else { return }
+        withAnimation(drawerAnimation) {
+            options.close()
         }
     }
 
