@@ -13,6 +13,10 @@ on:
         description: 仅验证当前分支桌面构建，不发布、不部署、不运行移动端
         type: boolean
         default: false
+      mac_notarize:
+        description: 是否等待 Apple 公证；首次 Developer ID 审核卡住时可关闭，仍保留正式签名
+        type: boolean
+        default: true
       reuse_mac_run:
         description: 复用 macOS 成功产物的运行编号，留空则构建
         type: string
@@ -248,7 +252,7 @@ jobs:
           WIN_CERT_P12_BASE64: ${{ secrets.WIN_CERT_P12_BASE64 }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
-          if [[ "${{ matrix.platform }}" == "mac" && -n "$ASC_PRIVATE_KEY" ]]; then
+          if [[ "${{ matrix.platform }}" == "mac" && "${{ inputs.mac_notarize }}" != "false" && -n "$ASC_PRIVATE_KEY" ]]; then
             if [[ -z "$APPLE_API_KEY_ID" || -z "$APPLE_API_ISSUER" ]]; then
               echo "ASC_PRIVATE_KEY requires ASC_KEY_ID and ASC_ISSUER_ID" >&2
               exit 1
@@ -256,6 +260,8 @@ jobs:
             export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
             umask 077
             printf '%s\n' "$ASC_PRIVATE_KEY" > "$APPLE_API_KEY"
+          else
+            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
           corepack yarn dist:${{ matrix.platform }} --${{ matrix.arch }}
       - name: 核验包内配置并整理附件
@@ -327,7 +333,7 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
           MAC_SIGNED: ${{ secrets.MAC_CERT_P12_BASE64 != '' }}
-          MAC_NOTARIZED: ${{ (secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '') || (secrets.ASC_PRIVATE_KEY != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '') }}
+          MAC_NOTARIZED: ${{ (github.event_name != 'workflow_dispatch' || inputs.mac_notarize != false) && ((secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '') || (secrets.ASC_PRIVATE_KEY != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '')) }}
           WIN_SIGNED: ${{ secrets.WIN_CERT_P12_BASE64 != '' }}
         run: |
           test -s Agents-Anywhere-latest.dmg
