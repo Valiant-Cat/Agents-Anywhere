@@ -11,6 +11,36 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def load_ios_testflight_version():
+    path = ROOT / "ios/testflight-version.json"
+    try:
+        train = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"无法读取 iOS TestFlight 版本线配置：{path}") from error
+    if not isinstance(train, dict):
+        raise ValueError("iOS TestFlight 版本线配置必须是 JSON 对象")
+    release_line = train.get("release_line")
+    marketing_version = train.get("marketing_version")
+    for name, value in (("release_line", release_line),
+                        ("marketing_version", marketing_version)):
+        if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+", value):
+            raise ValueError(f"iOS TestFlight 版本线的 {name} 必须是三段版本")
+    return train
+
+
+def product_version_line(version):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.\d+)?", version)
+    if not match:
+        raise ValueError("产品版本必须是三段或 MAJOR.MINOR.0.N 四段版本")
+    return ".".join(match.group(1, 2, 3))
+
+
+def resolve_ios_marketing_version(release_version, package_version, train):
+    if product_version_line(release_version) == train["release_line"]:
+        return train["marketing_version"]
+    return package_version
+
+
 def release_config(tag, server_version):
     match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?", tag)
     if not match or tag != f"v{server_version}":
@@ -22,9 +52,12 @@ def release_config(tag, server_version):
     if match[4] is not None and (patch != 0 or not 1 <= revision <= 9999):
         raise ValueError("四段版本必须为 MAJOR.MINOR.0.N，N 为 1 至 9999")
     package = f"{major}.{minor}.{10000 + revision if revision else patch}"
+    ios_train = load_ios_testflight_version()
     return {
         "RELEASE_VERSION": server_version,
         "RELEASE_PACKAGE_VERSION": package,
+        "IOS_MARKETING_VERSION": resolve_ios_marketing_version(
+            server_version, package, ios_train),
         "ANDROID_VERSION_NAME": server_version,
         "ANDROID_VERSION_CODE": str(major * 100_000_000 + minor * 1_000_000
                                     + patch * 10_000 + revision),

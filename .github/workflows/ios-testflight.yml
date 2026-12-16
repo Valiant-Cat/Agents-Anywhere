@@ -45,6 +45,7 @@ jobs:
       upload: ${{ steps.build_record.outputs.upload }}
       build_number: ${{ steps.build_record.outputs.build_number }}
       package_version: ${{ steps.build_record.outputs.package_version }}
+      marketing_version: ${{ steps.build_record.outputs.marketing_version }}
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
@@ -111,6 +112,10 @@ jobs:
           print("upload=" + ("true" if record.get("upload_requested") else "false"))
           print("build_number=" + str(record["build"]))
           print("package_version=" + str(record.get("package_version") or ""))
+          print(
+              "marketing_version="
+              + str(record.get("marketing_version") or record.get("package_version") or "")
+          )
           PY
       - name: 保存构建记录
         if: always()
@@ -147,6 +152,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
           IOS_BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
-          RELEASE_PACKAGE_VERSION: ${{ needs.build.outputs.package_version }}
+          IOS_MARKETING_VERSION: ${{ needs.build.outputs.marketing_version }}
           TESTFLIGHT_EXTERNAL_GROUP: ${{ vars.TESTFLIGHT_EXTERNAL_GROUP }}
         run: node ios/scripts/testflight-promote.mjs

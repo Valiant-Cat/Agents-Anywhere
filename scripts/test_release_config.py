@@ -10,6 +10,11 @@ SPEC = importlib.util.spec_from_file_location(
     "release_config", Path(__file__).with_name("release-config.py"))
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+IOS_BUILD_SPEC = importlib.util.spec_from_file_location(
+    "ios_testflight_build",
+    Path(__file__).resolve().parents[1] / "ios/scripts/testflight-build.py")
+ios_build = importlib.util.module_from_spec(IOS_BUILD_SPEC)
+IOS_BUILD_SPEC.loader.exec_module(ios_build)
 
 
 class ReleaseConfigTest(unittest.TestCase):
@@ -52,6 +57,14 @@ class ReleaseConfigTest(unittest.TestCase):
         self.assertIn("testflight-promote.mjs", ios)
         self.assertIn("TESTFLIGHT_EXTERNAL_GROUP", ios)
         self.assertIn("needs.build.outputs.upload == 'true'", ios)
+        self.assertIn(
+            "marketing_version: ${{ steps.build_record.outputs.marketing_version }}",
+            ios,
+        )
+        self.assertIn(
+            "IOS_MARKETING_VERSION: ${{ needs.build.outputs.marketing_version }}",
+            ios,
+        )
 
     def test_self_hosted_deploy_can_reuse_fixed_tools_for_a_release_tag(self):
         root = Path(__file__).resolve().parents[1]
@@ -66,6 +79,7 @@ class ReleaseConfigTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         plist = plistlib.loads((root / "ios/Agents Anywhere/Info.plist").read_bytes())
         self.assertIs(plist.get("ITSAppUsesNonExemptEncryption"), False)
+        self.assertEqual(plist.get("AAProductVersion"), "$(AA_PRODUCT_VERSION)")
 
     def test_android_sdk_avoids_removed_tools_package(self):
         root = Path(__file__).resolve().parents[1]
@@ -92,12 +106,47 @@ class ReleaseConfigTest(unittest.TestCase):
     def test_self_hosted_version(self):
         values = release.release_config("v2.2.0.3", "2.2.0.3")
         self.assertEqual(values["RELEASE_PACKAGE_VERSION"], "2.2.10003")
+        self.assertRegex(values["IOS_MARKETING_VERSION"], r"^\d+\.\d+\.\d+$")
         self.assertEqual(values["ANDROID_VERSION_NAME"], "2.2.0.3")
         self.assertEqual(values["ANDROID_VERSION_CODE"], "202000003")
 
     def test_three_part_version(self):
         self.assertEqual(release.release_config("v2.3.1", "2.3.1")[
             "RELEASE_PACKAGE_VERSION"], "2.3.1")
+
+    def test_ios_testflight_version_config(self):
+        train = release.load_ios_testflight_version()
+        self.assertRegex(train["release_line"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(train["marketing_version"], r"^\d+\.\d+\.\d+$")
+
+    def test_ios_marketing_version_is_stable_within_release_line(self):
+        train = {"release_line": "2.2.0", "marketing_version": "2.2.10016"}
+        self.assertEqual(
+            release.resolve_ios_marketing_version(
+                "2.2.0.17", "2.2.10017", train),
+            "2.2.10016",
+        )
+        self.assertEqual(
+            release.resolve_ios_marketing_version(
+                "2.2.0.18", "2.2.10018", train),
+            "2.2.10016",
+        )
+        self.assertEqual(
+            release.resolve_ios_marketing_version("2.3.0", "2.3.0", train),
+            "2.3.0",
+        )
+
+    def test_ios_build_separates_product_and_testflight_versions(self):
+        versions = ios_build.release_versions({
+            "RELEASE_VERSION": "2.2.0.18",
+            "RELEASE_PACKAGE_VERSION": "2.2.10018",
+            "IOS_MARKETING_VERSION": "2.2.10016",
+        })
+        self.assertEqual(versions["product_version"], "2.2.0.18")
+        self.assertEqual(versions["package_version"], "2.2.10018")
+        self.assertEqual(versions["marketing_version"], "2.2.10016")
+        with self.assertRaises(ValueError):
+            ios_build.release_versions({"IOS_MARKETING_VERSION": "2.2.0.18"})
 
     def test_android_code_is_monotonic(self):
         versions = ["2.2.0.1", "2.2.0.2", "2.2.0.9999", "2.2.1", "2.3.0"]

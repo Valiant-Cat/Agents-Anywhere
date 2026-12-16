@@ -4,9 +4,9 @@
 
 `self-hosted-2.2.0` 使用产品版本 `2.2.0.N`，发布标签为 `v2.2.0.N`；它表示基于上游 2.2.0 的第 N 次二开发行，不代表上游接口兼容性认证，新增接口的最低配套版本以本分支发布说明为准。
 
-Server、Connector、健康检查与 Desktop 更新基线保留四段产品版本。npm 和系统安装器使用三段兼容版本 `2.2.(10000+N)`，N 限定为 1 至 9999。统一发布入口从正式标签向 Desktop、iOS 和 Android 注入版本；iOS 使用同样的三段兼容版本，Android 显示四段产品版本。
+Server、Connector、健康检查与 Desktop 更新基线保留四段产品版本。npm 和系统安装器使用三段兼容版本 `2.2.(10000+N)`，N 限定为 1 至 9999。统一发布入口从正式标签向 Desktop、Android 和 iOS 注入版本；Android 显示四段产品版本，iOS 产品版本写入应用「关于」页。iOS 的 TestFlight 审核版本由 `ios/testflight-version.json` 按产品版本线固定，当前 `2.2.0` 线复用已审核的 `2.2.10016`，同一版本线后续构建只递增构建号。
 
-Android 正式安装编号由 `MAJOR×100000000 + MINOR×1000000 + PATCH×10000 + N` 确定（非四段版本的 N 为零），限制 MAJOR 不超过 20、MINOR/PATCH 小于 100，保证当前系列递增且不超过 Android 安装编号上限。正式发布不得退回旧版本。iOS 构建号使用工作流运行序号及重跑序号，不与 Android 编号混用。
+Android 正式安装编号由 `MAJOR×100000000 + MINOR×1000000 + PATCH×10000 + N` 确定（非四段版本的 N 为零），限制 MAJOR 不超过 20、MINOR/PATCH 小于 100，保证当前系列递增且不超过 Android 安装编号上限。正式发布不得退回旧版本。iOS 构建号使用工作流运行序号及重跑序号，不与 Android 编号混用；开始新的 iOS 产品版本线时，需要同步更新 `ios/testflight-version.json`，避免继续复用旧版本线或每条构建都被视为新版本。
 
 旧版 2.2.4 无法自动迁移至数值更小的 2.2.0.1，需要手动安装一次；新系列内继续按产品版本递增检查更新。以下为上游版本规则。
 
@@ -67,7 +67,7 @@ Agents Anywhere 的产品版本使用 `MAJOR.MINOR.PATCH`，三段各有明确�
 | Server | `server/pyproject.toml` | `project.version`（Server 创建应用时读取，`/api/v2/health` 返回该值；部署时必须保留此文件及其与源码的相对位置） |
 | Desktop | `desktop-workbench/package.json`、`desktop-workbench/renderer/package.json` | `version` |
 | Android | `android/app/build.gradle.kts` | `versionName`、`versionCode` |
-| iOS | `ios/Agents Anywhere/Agents Anywhere.xcodeproj/project.pbxproj` | `MARKETING_VERSION` |
+| iOS | `ios/testflight-version.json`、`Info.plist`、`project.pbxproj` | TestFlight `MARKETING_VERSION`、应用产品版本 `AA_PRODUCT_VERSION` |
 | Web | `web-next/package.json` | `version`（`src/lib/demo-api.ts` 中的演示版本号也要同步） |
 | Connector | `connector/pyproject.toml` | `version` |
 | DSH 插件 | `dsh-bridge-next/package.json` | `version` |

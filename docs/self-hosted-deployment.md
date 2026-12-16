@@ -10,7 +10,7 @@ git tag -a v2.2.0.3 -m "发布 v2.2.0.3"
 git push origin v2.2.0.3
 ```
 
-标签指向的提交必须已经包含自动部署工作流；不要移动或覆盖已发布标签。标签必须与 Server 的版本一致；桌面、Android、iOS 构建时从标签注入版本，不改写这些端的源码版本文件。四段 `2.2.0.N` 映射为系统三段 `2.2.(10000+N)`；Android 保留四段显示版本，安装编号由版本确定，不使用不同工作流的运行序号。
+标签指向的提交必须已经包含自动部署工作流；不要移动或覆盖已发布标签。标签必须与 Server 的版本一致；桌面、Android、iOS 构建时从标签注入版本，不改写这些端的源码版本文件。四段 `2.2.0.N` 映射为系统三段 `2.2.(10000+N)`；Android 保留四段显示版本，安装编号由版本确定，不使用不同工作流的运行序号。iOS 的产品版本随标签变化，TestFlight 审核版本则由 `ios/testflight-version.json` 固定在当前产品版本线。
 
 在 Actions 手动运行「自部署全平台发布」并指定新正式标签，也会运行完整发布及部署。不能重发已有正式 Release；失败时在草稿发布前可以重跑。iOS 上传属于独立外部操作，后续平台失败不会撤回已上传的构建；重跑使用新的 iOS 构建号。上传成功只代表 Apple 接收，不代表处理完成、审核通过或公开邀请已开放。
 
@@ -75,9 +75,9 @@ git push origin v2.2.0.3
 
 仓库 Variables：`IOS_TEAM_ID`、`IOS_BUNDLE_ID`、`CLOUD_SERVER_URL`，可选 `TESTFLIGHT_EXTERNAL_GROUP`。
 仓库 Secrets：`IOS_CERTIFICATE_P12`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROFILE`、`ASC_PRIVATE_KEY`、`ASC_KEY_ID`、`ASC_ISSUER_ID`。
-使用现有 TestFlight 签名上传脚本，正式标签注入 `MARKETING_VERSION`，构建号使用运行序号和重跑序号。独立的 `ios-testflight-v<产品版本>` 标签会从对应已推送提交注入产品版本和系统版本，只构建并上传 iOS；其他 `ios-testflight-*` 和手动入口仍可单独上传，`ios-check-*` 仍只编译。
+使用现有 TestFlight 签名上传脚本，正式标签注入产品版本；TestFlight 的 `MARKETING_VERSION` 从 `ios/testflight-version.json` 选择，当前 `2.2.0` 版本线固定为已审核的 `2.2.10016`，构建号使用运行序号和重跑序号。独立的 `ios-testflight-v<产品版本>` 标签会从对应已推送提交注入产品版本，只构建并上传 iOS；其他 `ios-testflight-*` 和手动入口仍可单独上传，`ios-check-*` 仍只编译。
 
-正式标签或带 `release_tag` 的手动上传会在构建处理完成后，自动加入已有外部测试组并提交 Beta App Review。`TESTFLIGHT_EXTERNAL_GROUP` 可指定测试组名称或 ID；未设置且应用只有一个外部测试组时会自动选择。分支推送只上传构建，不自动外测。流水线不创建测试组、不添加测试员，也不开启公开邀请。
+正式标签或带 `release_tag` 的手动上传会在构建处理完成后，自动加入已有外部测试组，并在需要时提交 Beta App Review；同一产品版本线的新构建复用已审核版本，不再重复进入审核。`TESTFLIGHT_EXTERNAL_GROUP` 可指定测试组名称或 ID；未设置且应用只有一个外部测试组时会自动选择。分支推送只上传构建，不自动外测。流水线不创建测试组、不添加测试员，也不开启公开邀请。
 
 上传及提交成功不等于 Apple 已审核通过。审核通过后，将自己的邀请链接设置为 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL`，重新部署 Web 才会更新下载页；不能使用上游的 TestFlight 邀请。
 

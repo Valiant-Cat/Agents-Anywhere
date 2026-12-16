@@ -96,7 +96,14 @@ struct SettingsAboutView: View {
             }
         }.settingsPage(String(localized: "About"))
     }
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        if let product = info?["AAProductVersion"] as? String,
+           !product.isEmpty, !product.hasPrefix("$(") {
+            return product
+        }
+        return info?["CFBundleShortVersionString"] as? String ?? "—"
+    }
     private var license: String {
         Bundle.main.url(forResource: "Lucide", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Lucide · ISC"
     }

@@ -34,6 +34,28 @@ def required(name):
     return value
 
 
+def release_versions(environ=None):
+    values = os.environ if environ is None else environ
+    product_version = (values.get("RELEASE_VERSION") or "").strip() or None
+    package_version = (values.get("RELEASE_PACKAGE_VERSION") or "").strip() or None
+    marketing_version = (
+        (values.get("IOS_MARKETING_VERSION") or "").strip() or package_version
+    )
+    if product_version and not re.fullmatch(
+            r"\d+\.\d+\.\d+(?:\.\d+)?", product_version):
+        raise ValueError("RELEASE_VERSION 必须是三段或四段版本")
+    if package_version and not re.fullmatch(r"\d+\.\d+\.\d+", package_version):
+        raise ValueError("RELEASE_PACKAGE_VERSION 必须是三段版本")
+    if marketing_version and not re.fullmatch(
+            r"\d+\.\d+\.\d+", marketing_version):
+        raise ValueError("IOS_MARKETING_VERSION 必须是三段版本")
+    return {
+        "product_version": product_version,
+        "package_version": package_version,
+        "marketing_version": marketing_version,
+    }
+
+
 def prepare_signing():
     WORK.mkdir(parents=True, exist_ok=True)
     os.chmod(WORK, 0o700)
@@ -87,11 +109,13 @@ def build():
     number = required("IOS_BUILD_NUMBER")
     if not re.fullmatch(r"[1-9]\d{0,3}(?:\.\d{1,2}){0,2}", number):
         raise ValueError("IOS_BUILD_NUMBER 必须符合 Apple 构建号格式")
+    versions = release_versions()
     sha = run("git", "rev-parse", "HEAD", cwd=ROOT, capture_output=True, text=True).stdout.strip()
     (WORK / "build-record.json").write_text(json.dumps({
         "commit": sha, "build": number, "upload_requested": upload,
-        "release_version": os.environ.get("RELEASE_VERSION"),
-        "package_version": os.environ.get("RELEASE_PACKAGE_VERSION"),
+        "release_version": versions["product_version"],
+        "package_version": versions["package_version"],
+        "marketing_version": versions["marketing_version"],
         "runner": os.environ.get("ImageVersion"),
         "xcode": run("xcodebuild", "-version", capture_output=True, text=True).stdout,
     }, ensure_ascii=False, indent=2))
@@ -102,11 +126,10 @@ def build():
         f"CLOUD_SERVER_URL={origin}", f"CURRENT_PROJECT_VERSION={number}",
         "SUPPORTS_MACCATALYST=NO", "TARGETED_DEVICE_FAMILY=1,2",
     ]
-    version = os.environ.get("RELEASE_PACKAGE_VERSION")
-    if version:
-        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-            raise ValueError("RELEASE_PACKAGE_VERSION 必须是三段版本")
-        args.append(f"MARKETING_VERSION={version}")
+    if versions["product_version"]:
+        args.append(f"AA_PRODUCT_VERSION={versions['product_version']}")
+    if versions["marketing_version"]:
+        args.append(f"MARKETING_VERSION={versions['marketing_version']}")
     if not upload:
         run(*args, "CODE_SIGNING_ALLOWED=NO", "build")
         return

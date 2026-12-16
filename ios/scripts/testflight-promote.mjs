@@ -218,11 +218,11 @@ function includedResource(included, type, id) {
   return included.find((item) => item.type === type && item.id === id) ?? null;
 }
 
-async function findBuild(request, { appId, packageVersion, buildNumber }) {
+async function findBuild(request, { appId, marketingVersion, buildNumber }) {
   const response = await request("GET", "/builds", {
     query: {
       "filter[app]": appId,
-      "filter[preReleaseVersion.version]": packageVersion,
+      "filter[preReleaseVersion.version]": marketingVersion,
       "filter[version]": buildNumber,
       include: "preReleaseVersion,betaAppReviewSubmission,buildBetaDetail,betaGroups",
       "fields[preReleaseVersions]": "version",
@@ -240,11 +240,11 @@ async function findBuild(request, { appId, packageVersion, buildNumber }) {
       "preReleaseVersions",
       versionId,
     )?.attributes?.version;
-    return !build.attributes?.expired && includedVersion === packageVersion;
+    return !build.attributes?.expired && includedVersion === marketingVersion;
   });
   if (builds.length > 1) {
     throw new Error(
-      `找到多个同版本构建：${packageVersion} (${buildNumber})`,
+      `找到多个同版本构建：${marketingVersion} (${buildNumber})`,
     );
   }
   const build = builds[0];
@@ -277,7 +277,7 @@ async function findBuild(request, { appId, packageVersion, buildNumber }) {
 async function waitForProcessedBuild({
   request,
   appId,
-  packageVersion,
+  marketingVersion,
   buildNumber,
   deadline,
   intervalMs,
@@ -289,28 +289,28 @@ async function waitForProcessedBuild({
   while (true) {
     const build = await findBuild(request, {
       appId,
-      packageVersion,
+      marketingVersion,
       buildNumber,
     });
     if (build) {
       lastState = build.processingState;
       if (build.expired) {
-        throw new Error(`构建 ${packageVersion} (${buildNumber}) 已过期`);
+        throw new Error(`构建 ${marketingVersion} (${buildNumber}) 已过期`);
       }
       if (lastState === "FAILED" || lastState === "INVALID") {
         throw new Error(
-          `构建 ${packageVersion} (${buildNumber}) 处理失败：${lastState}`,
+          `构建 ${marketingVersion} (${buildNumber}) 处理失败：${lastState}`,
         );
       }
       if (lastState === "VALID") return build;
     }
     if (now() >= deadline) {
       throw new Error(
-        `构建 ${packageVersion} (${buildNumber}) 未在限定时间内处理完成，最后状态：${lastState ?? "尚未出现"}`,
+        `构建 ${marketingVersion} (${buildNumber}) 未在限定时间内处理完成，最后状态：${lastState ?? "尚未出现"}`,
       );
     }
     log(
-      `等待构建 ${packageVersion} (${buildNumber}) 处理，当前状态：${lastState ?? "尚未出现"}`,
+      `等待构建 ${marketingVersion} (${buildNumber}) 处理，当前状态：${lastState ?? "尚未出现"}`,
     );
     await sleep(intervalMs);
   }
@@ -343,7 +343,7 @@ async function submitForBetaReview(request, buildId) {
 export async function ensureExternalTesting({
   request,
   appId,
-  packageVersion,
+  marketingVersion,
   buildNumber,
   group,
   timeoutMs = DEFAULT_TIMEOUT_SECONDS * 1000,
@@ -356,7 +356,7 @@ export async function ensureExternalTesting({
   let build = await waitForProcessedBuild({
     request,
     appId,
-    packageVersion,
+    marketingVersion,
     buildNumber,
     deadline,
     intervalMs,
@@ -368,7 +368,7 @@ export async function ensureExternalTesting({
 
   while (true) {
     build =
-      (await findBuild(request, { appId, packageVersion, buildNumber })) ??
+      (await findBuild(request, { appId, marketingVersion, buildNumber })) ??
       build;
     if (build.submission) {
       return {
@@ -391,7 +391,7 @@ export async function ensureExternalTesting({
     }
     if (EXTERNAL_FAILURE_STATES.has(build.externalState)) {
       throw new Error(
-        `构建 ${packageVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
+        `构建 ${marketingVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
       );
     }
     if (build.externalState === "READY_FOR_BETA_SUBMISSION") {
@@ -408,11 +408,11 @@ export async function ensureExternalTesting({
     }
     if (now() >= deadline) {
       throw new Error(
-        `构建 ${packageVersion} (${buildNumber}) 未进入可提交状态，当前状态：${build.externalState ?? "unknown"}`,
+        `构建 ${marketingVersion} (${buildNumber}) 未进入可提交状态，当前状态：${build.externalState ?? "unknown"}`,
       );
     }
     log(
-      `等待构建 ${packageVersion} (${buildNumber}) 进入外部测试状态，当前状态：${build.externalState ?? "unknown"}`,
+      `等待构建 ${marketingVersion} (${buildNumber}) 进入外部测试状态，当前状态：${build.externalState ?? "unknown"}`,
     );
     await sleep(intervalMs);
   }
@@ -435,12 +435,12 @@ async function main() {
     app.id,
     process.env.TESTFLIGHT_EXTERNAL_GROUP || "",
   );
-  const packageVersion = requiredEnv("RELEASE_PACKAGE_VERSION");
+  const marketingVersion = requiredEnv("IOS_MARKETING_VERSION");
   const buildNumber = requiredEnv("IOS_BUILD_NUMBER");
   const result = await ensureExternalTesting({
     request: client.request,
     appId: app.id,
-    packageVersion,
+    marketingVersion,
     buildNumber,
     group,
     timeoutMs: envInteger(
@@ -458,7 +458,7 @@ async function main() {
         ...result,
         appId: app.id,
         groupName: group.attributes?.name,
-        packageVersion,
+        marketingVersion,
         buildNumber,
       },
       null,

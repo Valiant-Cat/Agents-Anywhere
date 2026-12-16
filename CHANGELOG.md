@@ -8,6 +8,10 @@
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
 
+### iOS
+
+- TestFlight 同一 iOS 产品版本线的后续构建会复用已审核的预发布版本，只递增构建号，不再为每个补丁重新提交 Beta App Review。
+
 ## 2.2.0.17（2026-12-16）
 
 [iOS TestFlight 发布说明](docs/releases/2.2.0.17.md)

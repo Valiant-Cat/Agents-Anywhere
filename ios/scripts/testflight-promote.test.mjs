@@ -47,7 +47,7 @@ function buildResponse({
       {
         type: "preReleaseVersions",
         id: "pre-1",
-        attributes: { version: "2.2.10015" },
+        attributes: { version: "2.2.10017" },
       },
       {
         type: "buildBetaDetails",
@@ -140,7 +140,7 @@ test("ensureExternalTesting attaches and submits a processed build", async () =>
   const calls = [];
   let buildReads = 0;
   const request = async (method, path, options = {}) => {
-    calls.push({ method, path, body: options.body });
+    calls.push({ method, path, body: options.body, query: options.query });
     if (method === "GET" && path === "/builds") {
       buildReads += 1;
       return buildResponse({
@@ -169,7 +169,7 @@ test("ensureExternalTesting attaches and submits a processed build", async () =>
   const result = await ensureExternalTesting({
     request,
     appId: "app-1",
-    packageVersion: "2.2.10015",
+    marketingVersion: "2.2.10017",
     buildNumber: "37.1",
     group: {
       id: "external-1",
@@ -183,6 +183,14 @@ test("ensureExternalTesting attaches and submits a processed build", async () =>
 
   assert.equal(result.status, "submitted");
   assert.equal(result.reviewState, "WAITING_FOR_REVIEW");
+  const buildRequest = calls.find(
+    (call) => call.method === "GET" && call.path === "/builds",
+  );
+  assert.equal(
+    buildRequest.query["filter[preReleaseVersion.version]"],
+    "2.2.10017",
+  );
+  assert.equal(buildRequest.query["filter[version]"], "37.1");
   assert.ok(
     calls.some(
       (call) =>
@@ -218,7 +226,7 @@ test("ensureExternalTesting is idempotent for a live external build", async () =
   const result = await ensureExternalTesting({
     request,
     appId: "app-1",
-    packageVersion: "2.2.10015",
+    marketingVersion: "2.2.10017",
     buildNumber: "37.1",
     group: {
       id: "external-1",
@@ -233,4 +241,52 @@ test("ensureExternalTesting is idempotent for a live external build", async () =
   assert.equal(result.status, "already_external");
   assert.equal(result.reviewState, "APPROVED");
   assert.equal(calls.some((call) => call.method === "POST"), false);
+});
+
+test("ensureExternalTesting reuses an approved TestFlight release line", async () => {
+  const calls = [];
+  let buildReads = 0;
+  const request = async (method, path, options = {}) => {
+    calls.push({ method, path, body: options.body });
+    if (method === "GET" && path === "/builds") {
+      buildReads += 1;
+      return buildResponse({
+        externalState:
+          buildReads === 1 ? "READY_FOR_BETA_SUBMISSION" : "IN_BETA_TESTING",
+        groupIds: buildReads === 1 ? [] : ["external-1"],
+      });
+    }
+    if (
+      method === "POST" &&
+      path === "/betaGroups/external-1/relationships/builds"
+    ) {
+      return null;
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+
+  const result = await ensureExternalTesting({
+    request,
+    appId: "app-1",
+    marketingVersion: "2.2.10017",
+    buildNumber: "37.1",
+    group: {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    timeoutMs: 10_000,
+    intervalMs: 1,
+    sleep: async () => {},
+    log: () => {},
+  });
+
+  assert.equal(result.status, "already_in_review_or_testing");
+  assert.equal(result.externalState, "IN_BETA_TESTING");
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.method === "POST" && call.path === "/betaAppReviewSubmissions",
+    ),
+    false,
+  );
 });
