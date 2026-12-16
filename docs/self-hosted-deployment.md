@@ -77,7 +77,7 @@ git push origin v2.2.0.3
 仓库 Secrets：`IOS_CERTIFICATE_P12`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROFILE`、`ASC_PRIVATE_KEY`、`ASC_KEY_ID`、`ASC_ISSUER_ID`。
 使用现有 TestFlight 签名上传脚本，正式标签注入产品版本；TestFlight 的 `MARKETING_VERSION` 从 `ios/testflight-version.json` 选择，当前 `2.2.0` 版本线固定为已审核的 `2.2.10016`，上传前查询同一 TestFlight 版本已有构建并自动递增构建号，避免因工作流运行编号较小而发生回退。独立的 `ios-testflight-v<产品版本>` 标签会从对应已推送提交注入产品版本，只构建并上传 iOS；其他 `ios-testflight-*` 和手动入口仍可单独上传，`ios-check-*` 仍只编译。
 
-正式标签或带 `release_tag` 的手动上传会在构建处理完成后，自动加入已有外部测试组，并在需要时提交 Beta App Review；同一产品版本线的新构建复用已审核版本，不再重复进入审核。`TESTFLIGHT_EXTERNAL_GROUP` 可指定测试组名称或 ID；未设置且应用只有一个外部测试组时会自动选择。分支推送只上传构建，不自动外测。流水线不创建测试组、不添加测试员，也不开启公开邀请。
+正式标签或带 `release_tag` 的手动上传会在构建处理完成后，先移除同一 TestFlight 版本仍在审核中的旧构建，再自动加入已有外部测试组并提交；当前版本线尚无已审核构建时进入 Beta App Review，已有已审核构建时等待 Apple 快速放行并直接进入外测。`TESTFLIGHT_EXTERNAL_GROUP` 可指定测试组名称或 ID；未设置且应用只有一个外部测试组时会自动选择。分支推送只上传构建，不自动外测。流水线不创建测试组、不添加测试员，也不开启公开邀请。
 
 上传及提交成功不等于 Apple 已审核通过。审核通过后，将自己的邀请链接设置为 `NEXT_PUBLIC_IOS_TESTFLIGHT_URL`，重新部署 Web 才会更新下载页；不能使用上游的 TestFlight 邀请。
 

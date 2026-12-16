@@ -345,14 +345,32 @@ test("ensureExternalTesting reuses an approved TestFlight release line", async (
     if (method === "GET" && path === "/builds") {
       if (!options.query?.["filter[version]"]) return approvedVersionResponse();
       buildReads += 1;
+      if (buildReads === 1) {
+        return buildResponse({
+          externalState: "READY_FOR_BETA_SUBMISSION",
+          groupIds: [],
+        });
+      }
+      if (buildReads === 2) {
+        return buildResponse({
+          externalState: "READY_FOR_BETA_SUBMISSION",
+          groupIds: ["external-1"],
+        });
+      }
+      if (buildReads === 3) {
+        return buildResponse({
+          externalState: "WAITING_FOR_BETA_REVIEW",
+          groupIds: ["external-1"],
+          submission: {
+            id: "submission-auto",
+            state: "WAITING_FOR_REVIEW",
+          },
+        });
+      }
       return buildResponse({
-        externalState:
-          buildReads < 3 ? "READY_FOR_BETA_SUBMISSION" : "IN_BETA_TESTING",
-        groupIds: buildReads === 1 ? [] : ["external-1"],
-        submission:
-          buildReads < 3
-            ? null
-            : { id: "submission-auto", state: "APPROVED" },
+        externalState: "IN_BETA_TESTING",
+        groupIds: ["external-1"],
+        submission: { id: "submission-auto", state: "APPROVED" },
       });
     }
     if (
@@ -360,6 +378,15 @@ test("ensureExternalTesting reuses an approved TestFlight release line", async (
       path === "/betaGroups/external-1/relationships/builds"
     ) {
       return null;
+    }
+    if (method === "POST" && path === "/betaAppReviewSubmissions") {
+      return {
+        data: {
+          type: "betaAppReviewSubmissions",
+          id: "submission-auto",
+          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+        },
+      };
     }
     throw new Error(`unexpected ${method} ${path}`);
   };
@@ -379,29 +406,185 @@ test("ensureExternalTesting reuses an approved TestFlight release line", async (
     log: () => {},
   });
 
-  assert.equal(result.status, "attached_existing_review");
+  assert.equal(result.status, "submitted_and_approved");
   assert.equal(result.reviewState, "APPROVED");
   assert.equal(result.externalState, "IN_BETA_TESTING");
   assert.equal(
-    calls.some(
+    calls.filter(
       (call) =>
         call.method === "POST" && call.path === "/betaAppReviewSubmissions",
-    ),
-    false,
+    ).length,
+    1,
   );
 });
 
-test("ensureExternalTesting never submits when an approved TestFlight release line does not auto-approve", async () => {
+test("ensureExternalTesting removes same-version builds that are still in review", async () => {
   const calls = [];
+  let versionReads = 0;
+  let buildReads = 0;
+  const request = async (method, path, options = {}) => {
+    calls.push({ method, path, body: options.body });
+    if (method === "GET" && path === "/builds") {
+      if (!options.query?.["filter[version]"]) {
+        versionReads += 1;
+        if (versionReads === 1) return approvedVersionResponse();
+        return {
+          data: [
+            {
+              type: "builds",
+              id: "stale-review",
+              attributes: {
+                version: "22.1",
+                expired: false,
+                processingState: "VALID",
+              },
+              relationships: {
+                preReleaseVersion: {
+                  data: { type: "preReleaseVersions", id: "pre-1" },
+                },
+                betaGroups: {
+                  data: [{ type: "betaGroups", id: "external-1" }],
+                },
+                betaAppReviewSubmission: {
+                  data: {
+                    type: "betaAppReviewSubmissions",
+                    id: "submission-stale",
+                  },
+                },
+                buildBetaDetail: {
+                  data: { type: "buildBetaDetails", id: "detail-stale" },
+                },
+              },
+            },
+          ],
+          included: [
+            {
+              type: "preReleaseVersions",
+              id: "pre-1",
+              attributes: { version: "2.2.10016" },
+            },
+            {
+              type: "betaAppReviewSubmissions",
+              id: "submission-stale",
+              attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+            },
+            {
+              type: "buildBetaDetails",
+              id: "detail-stale",
+              attributes: { externalBuildState: "WAITING_FOR_BETA_REVIEW" },
+            },
+          ],
+        };
+      }
+      buildReads += 1;
+      if (buildReads === 1) {
+        return buildResponse({ groupIds: ["external-1"] });
+      }
+      if (buildReads === 2) {
+        return buildResponse({ groupIds: ["external-1"] });
+      }
+      return buildResponse({
+        externalState: "IN_BETA_TESTING",
+        groupIds: ["external-1"],
+        submission: { id: "submission-new", state: "APPROVED" },
+      });
+    }
+    if (
+      method === "DELETE" &&
+      path === "/builds/stale-review/relationships/betaGroups"
+    ) {
+      return null;
+    }
+    if (method === "PATCH" && path === "/builds/stale-review") {
+      return null;
+    }
+    if (method === "POST" && path === "/betaAppReviewSubmissions") {
+      return {
+        data: {
+          type: "betaAppReviewSubmissions",
+          id: "submission-new",
+          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+        },
+      };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+
+  const result = await ensureExternalTesting({
+    request,
+    appId: "app-1",
+    marketingVersion: "2.2.10016",
+    buildNumber: "37.1",
+    group: {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    timeoutMs: 10_000,
+    intervalMs: 1,
+    sleep: async () => {},
+    log: () => {},
+  });
+
+  assert.equal(result.reviewState, "APPROVED");
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.method === "DELETE" &&
+        call.path === "/builds/stale-review/relationships/betaGroups" &&
+        call.body?.data?.[0]?.id === "external-1",
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.method === "PATCH" &&
+        call.path === "/builds/stale-review" &&
+        call.body?.data?.attributes?.expired === true,
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.method === "POST" &&
+        call.path === "/betaAppReviewSubmissions" &&
+        call.body?.data?.relationships?.build?.data?.id === "build-1",
+    ),
+  );
+});
+
+test("ensureExternalTesting waits after submitting on an approved release line", async () => {
+  const calls = [];
+  let buildReads = 0;
   let currentTime = 0;
   const request = async (method, path, options = {}) => {
     calls.push({ method, path, body: options.body });
     if (method === "GET" && path === "/builds") {
       if (!options.query?.["filter[version]"]) return approvedVersionResponse();
+      buildReads += 1;
+      if (buildReads === 1) return buildResponse({ groupIds: [] });
+      if (buildReads === 2) {
+        return buildResponse({ groupIds: ["external-1"] });
+      }
       return buildResponse({
-        externalState: "READY_FOR_BETA_SUBMISSION",
+        externalState: "WAITING_FOR_BETA_REVIEW",
         groupIds: ["external-1"],
+        submission: { id: "submission-wait", state: "WAITING_FOR_REVIEW" },
       });
+    }
+    if (
+      method === "POST" &&
+      path === "/betaGroups/external-1/relationships/builds"
+    ) {
+      return null;
+    }
+    if (method === "POST" && path === "/betaAppReviewSubmissions") {
+      return {
+        data: {
+          type: "betaAppReviewSubmissions",
+          id: "submission-wait",
+          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+        },
+      };
     }
     throw new Error(`unexpected ${method} ${path}`);
   };
@@ -424,13 +607,13 @@ test("ensureExternalTesting never submits when an approved TestFlight release li
       },
       log: () => {},
     }),
-    /未在限定时间内自动放行/,
+    /提交后未在限定时间内自动放行/,
   );
   assert.equal(
-    calls.some(
+    calls.filter(
       (call) =>
         call.method === "POST" && call.path === "/betaAppReviewSubmissions",
-    ),
-    false,
+    ).length,
+    1,
   );
 });

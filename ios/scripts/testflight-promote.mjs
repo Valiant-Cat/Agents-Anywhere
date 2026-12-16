@@ -12,24 +12,25 @@ const DEFAULT_API_BASE = "https://api.appstoreconnect.apple.com/v1";
 const DEFAULT_TIMEOUT_SECONDS = 90 * 60;
 const DEFAULT_INTERVAL_SECONDS = 15;
 
-const REVIEW_ACTIVE_STATES = new Set([
-  "WAITING_FOR_BETA_REVIEW",
-  "IN_BETA_REVIEW",
-  "BETA_APPROVED",
-  "IN_BETA_TESTING",
-  "READY_FOR_BETA_TESTING",
-]);
-
 const AUTO_APPROVED_STATES = new Set([
   "READY_FOR_BETA_TESTING",
   "BETA_APPROVED",
   "IN_BETA_TESTING",
 ]);
 
-const ACTIVE_REVIEW_STATES = new Set([
+const ACTIVE_SUBMISSION_STATES = new Set([
+  "WAITING_FOR_REVIEW",
+  "IN_REVIEW",
   "WAITING_FOR_BETA_REVIEW",
   "IN_BETA_REVIEW",
 ]);
+
+const ACTIVE_EXTERNAL_REVIEW_STATES = new Set([
+  "WAITING_FOR_BETA_REVIEW",
+  "IN_BETA_REVIEW",
+]);
+
+const FAILED_SUBMISSION_STATES = new Set(["REJECTED"]);
 
 const EXTERNAL_FAILURE_STATES = new Set([
   "BETA_REJECTED",
@@ -188,8 +189,9 @@ export function selectExternalGroup(groups, selector = "") {
   );
 }
 
-async function pagedItems(request, path, query) {
-  const items = [];
+async function pagedCollection(request, path, query) {
+  const data = [];
+  const included = [];
   let next = path;
   let nextQuery = query;
   while (next) {
@@ -198,11 +200,16 @@ async function pagedItems(request, path, query) {
       next,
       nextQuery ? { query: nextQuery } : {},
     );
-    items.push(...(response?.data ?? []));
+    data.push(...(response?.data ?? []));
+    included.push(...(response?.included ?? []));
     next = response?.links?.next ?? null;
     nextQuery = null;
   }
-  return items;
+  return { data, included };
+}
+
+async function pagedItems(request, path, query) {
+  return (await pagedCollection(request, path, query)).data;
 }
 
 async function findApp(request, bundleId) {
@@ -294,6 +301,85 @@ async function versionHasApprovedBuild(request, { appId, marketingVersion }) {
       detail?.attributes?.externalBuildState === "IN_BETA_TESTING"
     );
   });
+}
+
+async function removeActiveReviewBuilds(
+  request,
+  { appId, marketingVersion, keepBuildId, log = console.log },
+) {
+  const { data, included } = await pagedCollection(request, "/builds", {
+    "filter[app]": appId,
+    "filter[preReleaseVersion.version]": marketingVersion,
+    include: "preReleaseVersion,betaAppReviewSubmission,buildBetaDetail,betaGroups",
+    "fields[preReleaseVersions]": "version",
+    "fields[buildBetaDetails]": "externalBuildState",
+    "fields[betaAppReviewSubmissions]": "betaReviewState",
+    limit: "200",
+  });
+  const targets = [];
+  for (const build of data) {
+    if (build.id === keepBuildId || build.attributes?.expired) continue;
+    const versionId = build.relationships?.preReleaseVersion?.data?.id;
+    const version = includedResource(
+      included,
+      "preReleaseVersions",
+      versionId,
+    )?.attributes?.version;
+    if (version !== marketingVersion) continue;
+    const submission = includedResource(
+      included,
+      "betaAppReviewSubmissions",
+      build.relationships?.betaAppReviewSubmission?.data?.id,
+    );
+    const detail = includedResource(
+      included,
+      "buildBetaDetails",
+      build.relationships?.buildBetaDetail?.data?.id,
+    );
+    const reviewState = submission?.attributes?.betaReviewState ?? null;
+    const externalState = detail?.attributes?.externalBuildState ?? null;
+    if (
+      !ACTIVE_SUBMISSION_STATES.has(reviewState) &&
+      !ACTIVE_EXTERNAL_REVIEW_STATES.has(externalState)
+    ) {
+      continue;
+    }
+    targets.push({
+      id: build.id,
+      version: build.attributes?.version,
+      reviewState: reviewState ?? externalState,
+      groupIds: (build.relationships?.betaGroups?.data ?? []).map(
+        (group) => group.id,
+      ),
+    });
+  }
+
+  for (const target of targets) {
+    log(
+      `移除同版本仍在审核的构建 ${marketingVersion} (${target.version})，状态：${target.reviewState}`,
+    );
+    if (target.groupIds.length > 0) {
+      await request(
+        "DELETE",
+        `/builds/${encodeURIComponent(target.id)}/relationships/betaGroups`,
+        {
+          body: {
+            data: target.groupIds.map((id) => ({ type: "betaGroups", id })),
+          },
+        },
+      );
+    }
+    await request("PATCH", `/builds/${encodeURIComponent(target.id)}`, {
+      body: {
+        data: {
+          type: "builds",
+          id: target.id,
+          attributes: { expired: true },
+        },
+      },
+    });
+  }
+  return targets.length;
 }
 
 async function findBuild(request, { appId, marketingVersion, buildNumber }) {
@@ -446,82 +532,100 @@ export async function ensureExternalTesting({
     appId,
     marketingVersion,
   });
+  if (approvedVersion) {
+    await removeActiveReviewBuilds(request, {
+      appId,
+      marketingVersion,
+      keepBuildId: build.id,
+      log,
+    });
+  }
   const addedToGroup = await addBuildToGroup(request, group.id, build);
+  let submittedThisRun = false;
 
   while (true) {
     build =
       (await findBuild(request, { appId, marketingVersion, buildNumber })) ??
       build;
-    if (build.submission) {
-      const reviewState =
-        build.submission.attributes?.betaReviewState ?? "UNKNOWN";
-      if (approvedVersion && reviewState !== "APPROVED") {
-        throw new Error(
-          `已审核版本 ${marketingVersion} 的构建 (${buildNumber}) 出现新的待审核提交：${reviewState}`,
-        );
-      }
+    const reviewState =
+      build.submission?.attributes?.betaReviewState ?? null;
+    if (
+      EXTERNAL_FAILURE_STATES.has(build.externalState) ||
+      FAILED_SUBMISSION_STATES.has(reviewState)
+    ) {
+      throw new Error(
+        `构建 ${marketingVersion} (${buildNumber}) 无法进入外部测试：${reviewState ?? build.externalState}`,
+      );
+    }
+
+    if (
+      reviewState === "APPROVED" ||
+      AUTO_APPROVED_STATES.has(build.externalState)
+    ) {
       return {
-        status: addedToGroup ? "attached_existing_review" : "already_external",
+        status: submittedThisRun
+          ? "submitted_and_approved"
+          : addedToGroup
+            ? "attached_existing_review"
+            : "already_external",
         buildId: build.id,
         groupId: group.id,
         reviewState,
         externalState: build.externalState,
       };
     }
-    if (EXTERNAL_FAILURE_STATES.has(build.externalState)) {
-      throw new Error(
-        `构建 ${marketingVersion} (${buildNumber}) 无法进入外部测试：${build.externalState}`,
-      );
-    }
 
-    if (approvedVersion) {
-      if (AUTO_APPROVED_STATES.has(build.externalState)) {
+    const reviewInProgress =
+      build.submission ||
+      submittedThisRun ||
+      ACTIVE_SUBMISSION_STATES.has(reviewState) ||
+      ACTIVE_EXTERNAL_REVIEW_STATES.has(build.externalState);
+    if (reviewInProgress) {
+      if (!approvedVersion) {
         return {
-          status: "already_in_review_or_testing",
+          status: addedToGroup ? "attached_existing_review" : "already_external",
           buildId: build.id,
           groupId: group.id,
-          reviewState: null,
+          reviewState: reviewState ?? "UNKNOWN",
           externalState: build.externalState,
         };
       }
-      if (ACTIVE_REVIEW_STATES.has(build.externalState)) {
-        throw new Error(
-          `已审核版本 ${marketingVersion} 的构建 (${buildNumber}) 进入了新的审核状态：${build.externalState}`,
-        );
-      }
       if (now() >= deadline) {
         throw new Error(
-          `已审核版本 ${marketingVersion} 未在限定时间内自动放行构建 (${buildNumber})，未提交新的 Beta App Review`,
+          `已审核版本 ${marketingVersion} 提交后未在限定时间内自动放行构建 (${buildNumber})，当前状态：${reviewState ?? build.externalState ?? "unknown"}`,
         );
       }
       log(
-        `等待已审核版本 ${marketingVersion} 自动放行构建 (${buildNumber})`,
+        `等待已审核版本 ${marketingVersion} 自动放行构建 (${buildNumber})，当前状态：${reviewState ?? build.externalState ?? "unknown"}`,
       );
       await sleep(intervalMs);
       continue;
     }
 
-    if (REVIEW_ACTIVE_STATES.has(build.externalState)) {
-      return {
-        status: "already_in_review_or_testing",
-        buildId: build.id,
-        groupId: group.id,
-        reviewState: null,
-        externalState: build.externalState,
-      };
-    }
-    if (build.externalState === "READY_FOR_BETA_SUBMISSION") {
+    if (
+      build.externalState === "READY_FOR_BETA_SUBMISSION" &&
+      !submittedThisRun
+    ) {
       const submission = await submitForBetaReview(request, build.id);
-      return {
-        status: "submitted",
-        buildId: build.id,
-        groupId: group.id,
-        submissionId: submission?.id ?? null,
-        reviewState:
-          submission?.attributes?.betaReviewState ?? "WAITING_FOR_REVIEW",
-        externalState: build.externalState,
-      };
+      submittedThisRun = true;
+      if (!approvedVersion) {
+        return {
+          status: "submitted",
+          buildId: build.id,
+          groupId: group.id,
+          submissionId: submission?.id ?? null,
+          reviewState:
+            submission?.attributes?.betaReviewState ?? "WAITING_FOR_REVIEW",
+          externalState: build.externalState,
+        };
+      }
+      log(
+        `已提交构建 ${marketingVersion} (${buildNumber})，等待 Apple 自动放行`,
+      );
+      await sleep(intervalMs);
+      continue;
     }
+
     if (now() >= deadline) {
       throw new Error(
         `构建 ${marketingVersion} (${buildNumber}) 未进入可提交状态，当前状态：${build.externalState ?? "unknown"}`,
