@@ -55,6 +55,16 @@ class ReuseTest(unittest.TestCase):
             with patch.dict(os.environ, {"REUSE_MAC_RUN": value}), self.assertRaises(ValueError):
                 reuse.reuse_runs()
 
+    def test_macos_runner_override(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(reuse.mac_runner(), "macos-15-intel")
+        with patch.dict(os.environ, {"MAC_RUNNER": "macos-15"}):
+            self.assertEqual(reuse.mac_runner(), "macos-15")
+            self.assertEqual(reuse.desktop_matrix()[0]["os"], "macos-15")
+        with patch.dict(os.environ, {"MAC_RUNNER": "macos-15; echo bad"}):
+            with self.assertRaises(ValueError):
+                reuse.mac_runner()
+
     def test_successful_job_required(self):
         with self.assertRaises(ValueError):
             reuse.verify_job("android", [])

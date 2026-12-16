@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -27,12 +28,22 @@ SIGNING_INPUTS = (
     "IOS_PROFILE", "ASC_KEY_ID", "ASC_ISSUER_ID", "MAC_CERT_P12_BASE64",
     "MACOS_SIGN_IDENTITY", "APPLE_ID", "APPLE_TEAM_ID", "WIN_CERT_P12_BASE64",
 )
-DESKTOP_MATRIX = [
-    {"os": "macos-15-intel", "platform": "mac", "arch": "universal",
-     "extension": "dmg", "asset": "Agents-Anywhere-latest.dmg"},
-    {"os": "windows-latest", "platform": "win", "arch": "x64",
-     "extension": "exe", "asset": "Agents-Anywhere-Setup-latest.exe"},
-]
+
+
+def mac_runner():
+    value = os.environ.get("MAC_RUNNER", "").strip() or "macos-15-intel"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value):
+        raise ValueError("macOS 构建机标签格式无效")
+    return value
+
+
+def desktop_matrix():
+    return [
+        {"os": mac_runner(), "platform": "mac", "arch": "universal",
+         "extension": "dmg", "asset": "Agents-Anywhere-latest.dmg"},
+        {"os": "windows-latest", "platform": "win", "arch": "x64",
+         "extension": "exe", "asset": "Agents-Anywhere-Setup-latest.exe"},
+    ]
 
 
 def reuse_runs():
@@ -193,10 +204,11 @@ def main():
         retained = retained_mobile.policy(args.tag)
         if any(runs.values()) or retained:
             collect(record, runs, Path("reuse-preflight"), preflight=True)
-        matrix = [item for item in DESKTOP_MATRIX
+        available = desktop_matrix()
+        matrix = [item for item in available
                   if not runs["windows" if item["platform"] == "win" else "mac"]]
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            output.write(f"matrix={json.dumps({'include': matrix or DESKTOP_MATRIX[:1]})}\n")
+            output.write(f"matrix={json.dumps({'include': matrix or available[:1]})}\n")
             output.write(f"build_desktop={'true' if matrix else 'false'}\n")
             output.write(f"retain_mobile={'true' if retained else 'false'}\n")
     else:

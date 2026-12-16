@@ -17,6 +17,10 @@ on:
         description: 是否等待 Apple 公证；首次 Developer ID 审核卡住时可关闭，仍保留正式签名
         type: boolean
         default: true
+      mac_runner:
+        description: macOS 构建机标签；Intel 资源排队时可改用 macos-15（ARM64）
+        type: string
+        default: macos-15-intel
       reuse_mac_run:
         description: 复用 macOS 成功产物的运行编号，留空则构建
         type: string
@@ -140,6 +144,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CERT_P12_BASE64: ${{ secrets.WIN_CERT_P12_BASE64 }}
+          MAC_RUNNER: ${{ inputs.mac_runner }}
         run: |
           python3 -m unittest discover -s release-tools/scripts -p 'test_release_*.py'
           if [[ "$DESKTOP_ONLY" == "true" ]]; then
