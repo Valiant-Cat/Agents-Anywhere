@@ -267,7 +267,6 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "Agents Anywhere" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				AA_PRODUCT_VERSION = 2.2.0.17;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "ios-dark";
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = MacCatalyst.entitlements;
@@ -326,7 +325,6 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "Agents Anywhere" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				AA_PRODUCT_VERSION = 2.2.0.17;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "ios-dark";
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = MacCatalyst.entitlements;

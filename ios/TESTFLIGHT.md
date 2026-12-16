@@ -7,15 +7,15 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 
 ## 版本线
 
-`ios/testflight-version.json` 固定当前 iOS 产品版本线在 TestFlight 中使用的
-`MARKETING_VERSION`。当前 `2.2.0` 线固定为已审核的 `2.2.10016`；`2.2.0.N` 产品版本仍通过
-`AA_PRODUCT_VERSION` 注入，并在应用「关于」页显示，发布归档使用的兼容版本仍为
-`2.2.(10000+N)`。
+`ios/testflight-version.json` 固定当前 iOS 应用版本。当前 `2.2.0` 线统一使用已审核的
+`2.2.10016`：TestFlight 的 `MARKETING_VERSION`、应用「关于」页的 `AAProductVersion`、
+归档版本以及构建记录中的 `release_version`、`package_version` 都取同一个值，
+不再把 `2.2.0.N` 或 `2.2.(10000+N)` 写入 iOS 包。
 
 同一产品版本线的后续构建只递增构建号，复用已完成 Beta App Review 的 TestFlight
 预发布版本，不再为每个补丁创建新的 iOS 版本并重新排队审核。开始新的产品版本线时，
 需要同时修改配置中的 `release_line` 和 `marketing_version`；两者不匹配时构建会回退到
-归档兼容版本，避免错误复用旧版本线。
+正式发布批次的兼容版本，避免错误复用旧版本线。
 
 同一版本线已有已审核构建时，脚本会先移除该版本仍在 `WAITING_FOR_REVIEW` 或 `IN_REVIEW`
 的旧构建，避免占用审核名额；然后加入外部测试组并提交新构建。Apple 对同一版本线的后续
@@ -60,9 +60,8 @@ macOS 26 和 Xcode 26.6，运行时输出实际工具链版本。
 
 其他分支 push 和 `v*` 版本标签不会触发本工作流。需要只编译时，可手动运行
 并保持 `upload=false`，或推送 `ios-check-*` 标签。`ios-testflight-*`
-标签仍会签名上传；其中 `ios-testflight-v<产品版本>` 会从标签名注入指定产品版本，
-例如 `ios-testflight-v2.2.0.5` 注入产品版本 `2.2.0.5`，TestFlight 版本仍按
-`ios/testflight-version.json` 使用当前版本线的 `2.2.10016`。
+标签仍会签名上传；其中 `ios-testflight-v<产品版本>` 只决定正式发布批次，
+iOS 应用版本仍按 `ios/testflight-version.json` 使用当前版本线的 `2.2.10016`。
 上传构建号按同一 TestFlight 版本已有构建自动递增，不依赖工作流运行编号。同一产品版本需要替换构建时，
 在手动运行中填写 `release_tag`（例如 `v2.2.0.5`）并设置 `upload=true`。
 构建产物附带提交号、工具链和构建编号，签名临时文件在结束时清理。

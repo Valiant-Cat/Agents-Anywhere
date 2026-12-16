@@ -36,23 +36,22 @@ def required(name):
 
 def release_versions(environ=None):
     values = os.environ if environ is None else environ
-    product_version = (values.get("RELEASE_VERSION") or "").strip() or None
+    release_version = (values.get("RELEASE_VERSION") or "").strip() or None
     package_version = (values.get("RELEASE_PACKAGE_VERSION") or "").strip() or None
-    marketing_version = (
-        (values.get("IOS_MARKETING_VERSION") or "").strip() or package_version
-    )
-    if product_version and not re.fullmatch(
-            r"\d+\.\d+\.\d+(?:\.\d+)?", product_version):
+    marketing_version = (values.get("IOS_MARKETING_VERSION") or "").strip() or None
+    if release_version and not re.fullmatch(
+            r"\d+\.\d+\.\d+(?:\.\d+)?", release_version):
         raise ValueError("RELEASE_VERSION 必须是三段或四段版本")
     if package_version and not re.fullmatch(r"\d+\.\d+\.\d+", package_version):
         raise ValueError("RELEASE_PACKAGE_VERSION 必须是三段版本")
     if marketing_version and not re.fullmatch(
             r"\d+\.\d+\.\d+", marketing_version):
         raise ValueError("IOS_MARKETING_VERSION 必须是三段版本")
+    app_version = marketing_version or package_version or release_version
     return {
-        "product_version": product_version,
-        "package_version": package_version,
-        "marketing_version": marketing_version,
+        "product_version": app_version,
+        "package_version": app_version,
+        "marketing_version": app_version,
     }
 
 
@@ -126,8 +125,6 @@ def build():
         f"CLOUD_SERVER_URL={origin}", f"CURRENT_PROJECT_VERSION={number}",
         "SUPPORTS_MACCATALYST=NO", "TARGETED_DEVICE_FAMILY=1,2",
     ]
-    if versions["product_version"]:
-        args.append(f"AA_PRODUCT_VERSION={versions['product_version']}")
     if versions["marketing_version"]:
         args.append(f"MARKETING_VERSION={versions['marketing_version']}")
     if not upload:

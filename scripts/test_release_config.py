@@ -79,7 +79,11 @@ class ReleaseConfigTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         plist = plistlib.loads((root / "ios/Agents Anywhere/Info.plist").read_bytes())
         self.assertIs(plist.get("ITSAppUsesNonExemptEncryption"), False)
-        self.assertEqual(plist.get("AAProductVersion"), "$(AA_PRODUCT_VERSION)")
+        self.assertEqual(plist.get("AAProductVersion"), "$(MARKETING_VERSION)")
+        project = (
+            root / "ios/Agents Anywhere/Agents Anywhere.xcodeproj/project.pbxproj"
+        ).read_text()
+        self.assertNotIn("AA_PRODUCT_VERSION", project)
 
     def test_android_sdk_avoids_removed_tools_package(self):
         root = Path(__file__).resolve().parents[1]
@@ -119,7 +123,7 @@ class ReleaseConfigTest(unittest.TestCase):
         self.assertRegex(train["release_line"], r"^\d+\.\d+\.\d+$")
         self.assertRegex(train["marketing_version"], r"^\d+\.\d+\.\d+$")
 
-    def test_ios_marketing_version_is_stable_within_release_line(self):
+    def test_ios_app_version_is_stable_within_release_line(self):
         train = {"release_line": "2.2.0", "marketing_version": "2.2.10016"}
         self.assertEqual(
             release.resolve_ios_marketing_version(
@@ -136,15 +140,24 @@ class ReleaseConfigTest(unittest.TestCase):
             "2.3.0",
         )
 
-    def test_ios_build_separates_product_and_testflight_versions(self):
+    def test_ios_build_unifies_product_and_testflight_versions(self):
         versions = ios_build.release_versions({
             "RELEASE_VERSION": "2.2.0.18",
             "RELEASE_PACKAGE_VERSION": "2.2.10018",
             "IOS_MARKETING_VERSION": "2.2.10016",
         })
-        self.assertEqual(versions["product_version"], "2.2.0.18")
-        self.assertEqual(versions["package_version"], "2.2.10018")
+        self.assertEqual(versions["product_version"], "2.2.10016")
+        self.assertEqual(versions["package_version"], "2.2.10016")
         self.assertEqual(versions["marketing_version"], "2.2.10016")
+        fallback = ios_build.release_versions({
+            "RELEASE_VERSION": "2.2.0.18",
+            "RELEASE_PACKAGE_VERSION": "2.2.10018",
+        })
+        self.assertEqual(fallback, {
+            "product_version": "2.2.10018",
+            "package_version": "2.2.10018",
+            "marketing_version": "2.2.10018",
+        })
         with self.assertRaises(ValueError):
             ios_build.release_versions({"IOS_MARKETING_VERSION": "2.2.0.18"})
 

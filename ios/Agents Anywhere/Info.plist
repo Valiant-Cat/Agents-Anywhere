@@ -5,7 +5,7 @@
 	<key>AACloudServerURL</key>
 	<string>$(CLOUD_SERVER_URL)</string>
 	<key>AAProductVersion</key>
-	<string>$(AA_PRODUCT_VERSION)</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
