@@ -41,12 +41,14 @@ import Testing
         ]
         var projection = V2SessionProjection(snapshot: try snapshot(items: items), maximumItems: 100)
 
-        #expect(projection.limitToLatestTurns(5))
+        let trimmed = projection.limitToLatestTurns(5)
+        #expect(trimmed)
         #expect(projection.data.items.map(\.orderSeq) == Array(5...14))
         #expect(projection.data.items.first?.id == "user-2")
         #expect(projection.data.items.last?.id == "assistant-6")
         #expect(projection.data.hasOlderItems)
-        #expect(!projection.limitToLatestTurns(5))
+        let repeated = projection.limitToLatestTurns(5)
+        #expect(!repeated)
     }
 
     @Test func turningLimitLeavesSessionsWithFewerTurnsUntouched() throws {
@@ -61,7 +63,8 @@ import Testing
         ]
         var projection = V2SessionProjection(snapshot: try snapshot(items: items), maximumItems: 100)
 
-        #expect(!projection.limitToLatestTurns(5))
+        let trimmed = projection.limitToLatestTurns(5)
+        #expect(!trimmed)
         #expect(projection.data.items.map(\.orderSeq) == Array(1...7))
         #expect(!projection.data.hasOlderItems)
     }
