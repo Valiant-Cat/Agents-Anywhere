@@ -237,7 +237,7 @@ struct ChatTimelineView: View {
     }
     private func finishOlderLoad() async {
         guard let request = olderLoadRequest else { return }
-        let previousBoundary = model.session.timeline.first?.orderSeq
+        let previousBoundary = model.session.timeline.first?.value.orderSeq
         let loaded = await model.session.loadOlder()
         guard !Task.isCancelled, historyPosition?.id == request else { return }
         guard model.session.isValid, loaded else {
@@ -245,7 +245,7 @@ struct ChatTimelineView: View {
             olderLoadRequest = nil
             return
         }
-        let currentBoundary = model.session.timeline.first?.orderSeq
+        let currentBoundary = model.session.timeline.first?.value.orderSeq
         let madeProgress = previousBoundary.flatMap { previous in
             currentBoundary.map { $0 < previous }
         } ?? false
