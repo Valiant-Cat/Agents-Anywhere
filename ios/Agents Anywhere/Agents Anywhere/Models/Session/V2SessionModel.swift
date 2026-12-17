@@ -170,12 +170,18 @@ final class V2SessionModel: Identifiable {
         catch { if isValid { failure = V2ClientFailure(error) } }
     }
 
-    func loadOlder() async {
-        guard let repository, isValid, !isLoadingHistory else { return }
+    @discardableResult
+    func loadOlder() async -> Bool {
+        guard let repository, isValid, !isLoadingHistory else { return false }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
-        do { _ = try await repository.loadOlder(sessionId: id) }
-        catch { if isValid { failure = V2ClientFailure(error) } }
+        do {
+            _ = try await repository.loadOlder(sessionId: id)
+            return isValid
+        } catch {
+            if isValid { failure = V2ClientFailure(error) }
+            return false
+        }
     }
 
     func loadLatest() async {

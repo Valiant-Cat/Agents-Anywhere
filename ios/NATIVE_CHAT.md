@@ -71,22 +71,23 @@ Semantic error and availability colors remain separate from the primary color.
   probes and actual column widths have separate measurements. Real iPad resizing
   reflows immediately, and Dynamic Type/display scale/direction changes reset the
   cache. Authoritative replacements reset the enclosing layout generation.
-- Opening a session shows a theme-adaptive message skeleton, or an inline retry
-  after a cold-open failure, until the first timeline snapshot is ready. History
-  loading and projection still wait for the sidebar animation's completion and
-  another 120 ms; a new selection cancels the pending start, and a `StateObject`
-  lifetime holder prevents parent updates from constructing and discarding
-  another chat model. Cached sessions restore their latest 100-record page first
-  and publish it immediately while the network refresh runs; the toolbar shows
-  “正在同步会话状态…” until that refresh settles. A failed refresh keeps cached
-  history visible instead of replacing it. The timeline, composer and transient
-  dock mount together only once a snapshot is ready, so no empty middle appears
-  before the composer and no scroll view can leak through the bottom safe area
-  beneath a loading layer.
+- Opening a session restores its latest five visible user turns before selection
+  and projects it at model construction, so a returning session shows its chat
+  history and composer on the first frame while the network refresh runs. Only a
+  session with no local history shows the theme-adaptive skeleton or a cold-open
+  retry. The toolbar shows “正在同步会话状态…” until the refresh settles; a
+  failed refresh keeps cached history visible instead of replacing it. Network
+  loading still waits for the sidebar animation's completion and another 120 ms;
+  a new selection cancels the pending start, and a `StateObject` lifetime holder
+  prevents parent updates from constructing and discarding another chat model.
+  The timeline, composer and transient dock mount together only once a snapshot
+  is ready, so no empty middle appears before the composer and no scroll view can
+  leak through the bottom safe area beneath a loading layer.
   A sidebar gesture after loading starts does not restart the connection.
-  Opening retains only the latest 100 timeline records, including cached visits.
-  Older records are loaded explicitly in 100-record pages and accumulate during
-  that visit. Reopening trims the window again and preserves the older-history
+  Opening retains only the latest five visible user turns, including cached visits.
+  Older messages are loaded five turns at a time as the reader approaches the top
+  or requests them explicitly, and accumulate during that visit. Reopening trims
+  the window again and preserves the older-history
   flag; recovery updates cannot reinsert rows before its pagination boundary.
   Opening reveals the window when the initial projection is ready, with the
   scroll view's initial offset anchored directly to the native bottom edge. It
@@ -153,12 +154,19 @@ Semantic error and availability colors remain separate from the primary color.
 - Both history prompts support a fresh 24-point outward pull and release when
   already visible: pulling past the top loads older messages, and pulling past
   the bottom loads newer records. The prompt changes to “松开加载”; tapping remains
-  available. Only one history request runs at a time. Inertia and viewport/content
+  available. Older history also prefetches one page when the reader enters the
+  last 0.75 viewport (clamped to 360–720 points), starting before the top prompt
+  is visible. That approach consumes the prefetch arm, so failures or short pages
+  cannot loop; leaving the prefetch zone by 96 points re-arms the next approach,
+  while a manual request always remains available. Only one history request runs
+  at a time. Inertia and viewport/content
   resizing cannot trigger a load. A drag during the fetch cancels pending anchor
   restoration or return to the bottom, preserving the user's new reading intent.
   Older history shows an explicit circular spinner through the presentation and
   layout deadline. One measured existing group retains the reading offset when
-  a page is prepended, without counting streamed tail growth or aligning a whole
+  a page is prepended, including the reader's latest offset when momentum is
+  still running during automatic prefetch, without counting streamed tail growth
+  or aligning a whole
   group to the top. The final page keeps the prompt's height as a start-of-session
   marker, preventing a second jump when loading ends.
 
@@ -212,7 +220,8 @@ Semantic error and availability colors remain separate from the primary color.
 - Session, New Session and Device use native SwiftUI navigation bars through
   `ChatPageToolbar`. Session titles, Agent/device names and live status share a
   leading-aligned stack in the principal title region, using the space allocated
-  between the native buttons instead of a control-sized leading toolbar item.
+  between the native buttons. The editor toolbar role keeps that region
+  leading-aligned even when both lines are shorter than the available width.
   `navigationTitle` retains its semantic value. Other pages keep the system
   title/subtitle placements. The floating takeover prompt stays horizontally
   centered; error indicators below the session toolbar align to the leading
@@ -613,7 +622,8 @@ Verified on 2026-09-06, without starting a server or simulator:
   open/close springs and interrupted pans, and reactivation after closing.
   Opening/history tests cover measured offset retention, scroll-independent
   presentation and optimistic echo handoff, realtime updates during opening,
-  pulls, cancellation and opening without fetching earlier user messages.
+  pulls, cancellation, one-page prefetch re-arming and opening without fetching
+  earlier user messages.
   Attachment/delivery tests cover sparse/reordered echoes, bounded caches, FS
   thumbnail reads, offline preview reuse and preserving a newer identical draft.
   Configuration tests exercise the real Codex schema, Gateway validation,
@@ -742,8 +752,11 @@ keyboard layout and real mobile-network behavior still need manual validation:
     header edge effect over long titles and bright content in both appearances.
 11. Reach the actual bottom with and without the keyboard/approval dock; the
     return pill should hide near the bottom and while scrolling. Stop farther up
-    and verify it returns without snapping back. At each history edge, release
-    a fresh pull to load one page; scroll during loading to cancel restoration.
+    and verify it returns without snapping back. Approach the top and confirm the
+    next older page starts loading before the top prompt becomes visible, without
+    changing the reading position or loading multiple pages in a loop. At each
+    history edge, release a fresh pull to load one page; scroll during loading
+    to cancel restoration.
 12. Open the sidebar during running, approval and idle-unread states. Open an
     unread session and immediately reopen the sidebar or choose another session.
     Its unread dot should clear immediately and stay cleared after the request

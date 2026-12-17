@@ -101,6 +101,7 @@ import Testing
         #expect(repo.cached(sessionId: "session")?.hasNewerItems == true)
         let model = SessionChatModel(session: repo.session(id: "session"), repository: repo,
             attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+        #expect(model.isOpeningReady && model.timeline.rows.map(\.id) == ["item-1", "item-2"])
 
         let opening = Task { await model.prepareOpening() }
         try await eventually {
@@ -153,16 +154,29 @@ import Testing
         #expect(model.timeline.rows.map(\.id) == ["item-1", "item-2"])
     }
 
-    @Test func cachedLargeSessionWaitsForOpeningWithoutReloadingHistory() async throws {
+    @Test func cachedLargeSessionShowsTheLatestPageImmediatelyWithoutReloadingHistory() async throws {
+        var timelineItems: [[String: Any]] = []
+        for turn in 1...300 {
+            timelineItems.append(try itemObject(
+                id: "user-\(turn)",
+                order: turn * 2 - 1,
+                text: "Question \(turn)",
+                role: "user",
+                sourceType: "userMessage"
+            ))
+            timelineItems.append(try itemObject(
+                id: "assistant-\(turn)",
+                order: turn * 2,
+                text: String(repeating: "Cached paragraph with `src/main.swift:42`.\n\n", count: 50)
+            ))
+        }
         let http = TestHTTPTransport()
         http.respond = { call in
             guard call.path.hasSuffix("snapshot") else { return try http.defaultResponse(call) }
+            #expect(call.query.contains { $0.name == "turnLimit" && $0.value == "5" })
             var snapshot = try fixtureObject("snapshot")
             var timeline = snapshot["timeline"] as! [String: Any]
-            timeline["items"] = try (1...600).map { index in
-                try itemObject(id: "reply-\(index)", order: index,
-                    text: String(repeating: "Cached paragraph with `src/main.swift:42`.\n\n", count: 50))
-            }
+            timeline["items"] = timelineItems
             snapshot["timeline"] = timeline
             return try JSONSerialization.data(withJSONObject: snapshot)
         }
@@ -172,13 +186,13 @@ import Testing
         let requests = http.calls.count
         let model = SessionChatModel(session: repo.session(id: "session"), repository: repo,
             attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
-        // Selecting the page must not construct cached rows before the drawer
-        // can begin closing. Preparation is explicitly started after navigation.
-        #expect(!model.isOpeningPrepared && model.timeline.rows.isEmpty)
+        // The first frame already has the latest five visible turns.
+        #expect(model.isOpeningReady && model.timeline.rows.count == 10)
+        #expect(model.timeline.rows.first?.id == "user-296" && model.timeline.rows.last?.id == "assistant-300")
         #expect(http.calls.count == requests)
         await model.prepareOpening()
-        #expect(model.isOpeningReady && model.timeline.rows.count == 100)
-        #expect(model.timeline.rows.first?.id == "reply-501" && model.timeline.rows.last?.id == "reply-600")
+        #expect(model.isOpeningReady && model.timeline.rows.count == 10)
+        #expect(model.timeline.rows.first?.id == "user-296" && model.timeline.rows.last?.id == "assistant-300")
         #expect(model.session.hasOlderItems)
         #expect(http.calls.count == requests)
     }

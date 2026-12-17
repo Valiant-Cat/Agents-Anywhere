@@ -3180,6 +3180,163 @@ def test_session_snapshot_and_timeline_default_to_latest_hundred_items(tmp_path)
     assert snapshot_timeline["hasMore"] is True
 
 
+def test_session_timeline_pages_by_five_visible_turns(tmp_path):
+    client = make_client(tmp_path)
+    _, _, session_id, headers = create_connector_and_session(client)
+
+    async def seed_turns() -> dict[int, int]:
+        from agent_server.core.models import TimelineItemIn
+
+        store = client.app.state.store
+        order_seq = 1
+        turn_starts: dict[int, int] = {}
+
+        async def add(
+            item_id: str,
+            *,
+            item_type: str,
+            role: str,
+            text: str,
+            source_type: str,
+        ) -> None:
+            nonlocal order_seq
+            await store.upsert_timeline_item(
+                session_id=session_id,
+                item=TimelineItemIn.model_validate(
+                    {
+                        "id": item_id,
+                        "sessionId": session_id,
+                        "type": item_type,
+                        "status": "done",
+                        "role": role,
+                        "content": {"text": text},
+                        "source": {
+                            "runtime": "codex",
+                            "itemId": item_id,
+                            "itemType": source_type,
+                        },
+                        "orderSeq": order_seq,
+                        "revision": 1,
+                        "contentHash": f"sha256:{item_id}",
+                    },
+                ),
+            )
+            order_seq += 1
+
+        for turn in range(1, 8):
+            turn_starts[turn] = order_seq
+            await add(
+                f"user-{turn}",
+                item_type="message",
+                role="user",
+                text=f"question {turn}",
+                source_type="userMessage",
+            )
+            if turn == 4:
+                await add(
+                    "steering-4",
+                    item_type="message",
+                    role="user",
+                    text="same turn steering",
+                    source_type="steeringUserMessage",
+                )
+            await add(
+                f"tool-{turn}",
+                item_type="tool",
+                role="assistant",
+                text=f"tool {turn}",
+                source_type="toolCall",
+            )
+            await add(
+                f"assistant-{turn}",
+                item_type="message",
+                role="assistant",
+                text=f"answer {turn}",
+                source_type="agentMessage",
+            )
+        return turn_starts
+
+    turn_starts = asyncio.run(seed_turns())
+
+    latest = client.get(
+        f"/sessions/{session_id}/timeline",
+        headers=headers,
+        params={"mode": "latest", "turnLimit": 5, "limit": 100},
+    )
+    assert latest.status_code == 200, latest.text
+    latest_items = latest.json()["items"]
+    assert latest_items[0]["id"] == "user-3"
+    assert latest_items[0]["orderSeq"] == turn_starts[3]
+    assert latest_items[-1]["id"] == "assistant-7"
+    assert latest.json()["hasMore"] is True
+
+    older = client.get(
+        f"/sessions/{session_id}/timeline",
+        headers=headers,
+        params={
+            "mode": "history",
+            "beforeOrderSeq": turn_starts[3],
+            "turnLimit": 5,
+            "limit": 100,
+        },
+    )
+    assert older.status_code == 200, older.text
+    older_items = older.json()["items"]
+    assert [item["id"] for item in older_items] == [
+        "user-1",
+        "tool-1",
+        "assistant-1",
+        "user-2",
+        "tool-2",
+        "assistant-2",
+    ]
+    assert older.json()["hasMore"] is False
+
+    steering_history = client.get(
+        f"/sessions/{session_id}/timeline",
+        headers=headers,
+        params={
+            "mode": "history",
+            "beforeOrderSeq": turn_starts[4],
+            "turnLimit": 1,
+            "limit": 100,
+        },
+    )
+    assert steering_history.status_code == 200, steering_history.text
+    assert steering_history.json()["items"][0]["id"] == "user-3"
+    assert any(
+        item["id"] == "steering-4"
+        for item in client.get(
+            f"/sessions/{session_id}/timeline",
+            headers=headers,
+            params={
+                "mode": "history",
+                "beforeOrderSeq": turn_starts[5],
+                "turnLimit": 1,
+                "limit": 100,
+            },
+        ).json()["items"]
+    )
+
+    snapshot = client.get(
+        f"/sessions/{session_id}/snapshot",
+        headers=headers,
+        params={"turnLimit": 5, "limit": 100},
+    )
+    assert snapshot.status_code == 200, snapshot.text
+    snapshot_timeline = snapshot.json()["timeline"]
+    assert snapshot_timeline["items"][0]["id"] == "user-3"
+    assert snapshot_timeline["items"][-1]["id"] == "assistant-7"
+    assert snapshot_timeline["hasMore"] is True
+
+    invalid_mode = client.get(
+        f"/sessions/{session_id}/timeline",
+        headers=headers,
+        params={"mode": "changes", "turnLimit": 5},
+    )
+    assert invalid_mode.status_code == 422, invalid_mode.text
+
+
 def test_session_state_update_drives_runtime_status_independently_from_timeline(
     tmp_path,
 ):

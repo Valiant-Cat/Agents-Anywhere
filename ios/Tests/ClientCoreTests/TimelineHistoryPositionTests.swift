@@ -51,6 +51,23 @@ import Testing
         #expect(settled == 552)
     }
 
+    @Test func automaticPrefetchRetainsScrollingUntilThePageLaysOut() throws {
+        var history = TimelineHistoryPosition(id: 9, layout: layout(y: 80), offsetY: 420, topInset: 80)
+        // Momentum continues while the older page is in flight.
+        let correction = history.laidOut(layout(first: "earlier", y: 1080),
+            generation: 9, readingOffset: 260)
+        #expect(correction == 1260)
+        let restored = try #require(correction)
+        // Moving to the restored offset must not apply the same prepend twice.
+        let repeated = history.laidOut(layout(first: "earlier", y: 1080),
+            generation: 9, readingOffset: restored)
+        #expect(repeated == nil)
+        // A later Markdown measurement still adjusts from the captured offset.
+        let settled = history.laidOut(layout(first: "earlier", y: 1112),
+            generation: 9, readingOffset: restored)
+        #expect(settled == 1292)
+    }
+
     @Test func newDragOrNavigationCancelsRestorationWithoutLosingLoadingCompletion() {
         for explicitlyCancelled in [false, true] {
             var history = TimelineHistoryPosition(id: 4, layout: layout(), offsetY: 0, topInset: 80)

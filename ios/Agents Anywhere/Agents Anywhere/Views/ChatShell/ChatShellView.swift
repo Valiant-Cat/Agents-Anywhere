@@ -11,6 +11,7 @@ struct ChatShellView: View {
     @State private var showsReminderPairing = false
     @State private var sidebar = ChatSidebarState()
     @State private var newSessionPresentationID = UUID()
+    @State private var pendingSessionOpen: Task<Void, Never>?
     private var selection: ChatShellSelection {
         get { appState.chatSelection }
         nonmutating set { appState.chatSelection = newValue }
@@ -284,22 +285,38 @@ struct ChatShellView: View {
     private func startNewSession() {
         // Reselecting this destination must also remount its local presentation
         // state, including the welcome reveal. The account still owns the draft.
+        pendingSessionOpen?.cancel()
         newSessionPresentationID = UUID()
         selection = .newSession
         sidebar.selectDestination()
     }
 
     private func openDevice(_ id: V2ConnectorID) {
+        pendingSessionOpen?.cancel()
         selection = .device(id)
         sidebar.selectDestination()
     }
 
     private func openSession(_ id: V2SessionID) {
-        selection = .session(id)
-        sidebar.selectDestination()
+        pendingSessionOpen?.cancel()
+        guard let services = appState.nativeChatServices else {
+            selection = .session(id)
+            sidebar.selectDestination()
+            return
+        }
+        pendingSessionOpen = Task { @MainActor in
+            // Restore the disk-backed page while the sidebar still covers the
+            // detail. Constructing SessionChatModel can then project it before
+            // the first chat frame instead of flashing a skeleton.
+            await services.sessionRepository.restoreCachedSession(id: id)
+            guard !Task.isCancelled, appState.nativeChatServices === services else { return }
+            selection = .session(id)
+            sidebar.selectDestination()
+        }
     }
 
     private func removeConnector(_ id: V2ConnectorID) {
+        pendingSessionOpen?.cancel()
         appState.removeConnector(connectorId: id)
         selection = .newSession
     }

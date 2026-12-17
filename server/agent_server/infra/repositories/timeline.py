@@ -598,6 +598,19 @@ class TimelineRepositoryMixin:
     ) -> tuple[list[TimelineItem], bool]:
         return await self.timeline.list_latest(session_id, limit=limit)
 
+    async def list_timeline_latest_turns(
+        self,
+        *,
+        session_id: str,
+        turns: int,
+        limit: int,
+    ) -> tuple[list[TimelineItem], bool]:
+        return await self.timeline.list_latest_turns(
+            session_id,
+            turns=turns,
+            limit=limit,
+        )
+
     async def list_timeline_before_order_seq(
         self,
         *,
@@ -608,6 +621,21 @@ class TimelineRepositoryMixin:
         return await self.timeline.list_before_order_seq(
             session_id,
             before_order_seq=before_order_seq,
+            limit=limit,
+        )
+
+    async def list_timeline_before_order_seq_turns(
+        self,
+        *,
+        session_id: str,
+        before_order_seq: int,
+        turns: int,
+        limit: int,
+    ) -> tuple[list[TimelineItem], bool]:
+        return await self.timeline.list_before_order_seq_turns(
+            session_id,
+            before_order_seq=before_order_seq,
+            turns=turns,
             limit=limit,
         )
 

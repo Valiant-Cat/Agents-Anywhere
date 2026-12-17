@@ -22,6 +22,50 @@ import Testing
         #expect(projection.data.cursor == "seq:13")
     }
 
+    @Test func turningLimitCountsOnlyVisibleUserMessages() throws {
+        let items = try [
+            itemObject(id: "user-1", order: 1, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-1", order: 2),
+            itemObject(id: "steering", order: 3, role: "user", sourceType: "steeringUserMessage"),
+            itemObject(id: "hidden-user", order: 4, role: "user", sourceType: "userMessage", status: "hidden"),
+            itemObject(id: "user-2", order: 5, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-2", order: 6),
+            itemObject(id: "user-3", order: 7, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-3", order: 8),
+            itemObject(id: "user-4", order: 9, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-4", order: 10),
+            itemObject(id: "user-5", order: 11, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-5", order: 12),
+            itemObject(id: "user-6", order: 13, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-6", order: 14),
+        ]
+        var projection = V2SessionProjection(snapshot: try snapshot(items: items), maximumItems: 100)
+
+        #expect(projection.limitToLatestTurns(5))
+        #expect(projection.data.items.map(\.orderSeq) == Array(5...14))
+        #expect(projection.data.items.first?.id == "user-2")
+        #expect(projection.data.items.last?.id == "assistant-6")
+        #expect(projection.data.hasOlderItems)
+        #expect(!projection.limitToLatestTurns(5))
+    }
+
+    @Test func turningLimitLeavesSessionsWithFewerTurnsUntouched() throws {
+        let items = try [
+            itemObject(id: "user-1", order: 1, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-1", order: 2),
+            itemObject(id: "steering", order: 3, role: "user", sourceType: "steeringUserMessage"),
+            itemObject(id: "user-2", order: 4, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-2", order: 5),
+            itemObject(id: "user-3", order: 6, role: "user", sourceType: "userMessage"),
+            itemObject(id: "assistant-3", order: 7),
+        ]
+        var projection = V2SessionProjection(snapshot: try snapshot(items: items), maximumItems: 100)
+
+        #expect(!projection.limitToLatestTurns(5))
+        #expect(projection.data.items.map(\.orderSeq) == Array(1...7))
+        #expect(!projection.data.hasOlderItems)
+    }
+
     @Test func singleItemEventsKeepOrderBoundsAndIdentity() throws {
         let items = try [1, 2, 3].map { try itemObject(id: "item-\($0)", order: $0) }
         var projection = V2SessionProjection(snapshot: try snapshot(items: items), maximumItems: 3)

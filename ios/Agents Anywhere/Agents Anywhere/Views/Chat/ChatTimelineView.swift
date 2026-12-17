@@ -20,6 +20,7 @@ struct ChatTimelineView: View {
     @State private var olderPull = TimelineHistoryPull(edge: .older)
     @State private var olderPromptVisible = false
     @State private var olderLoadRequest: Int?
+    @State private var olderPrefetch = TimelineHistoryPrefetch()
     @State private var latestPromptVisible = false
     @State private var latestLoadRequest: Int?
     @State private var nativePhase = TimelineScrollState.Phase.idle
@@ -38,6 +39,15 @@ struct ChatTimelineView: View {
     }
     private var viewport: TimelineViewport { viewportSample.value ?? scrolling.viewport }
     private var navigationIsSuspended: Bool { sidebarIsTransitioning || sidebarObscuresDetail }
+    private var canLoadOlder: Bool {
+        model.session.isValid && model.session.hasOlderItems
+            && !model.session.isLoadingHistory && olderLoadRequest == nil && latestLoadRequest == nil
+            && historyPosition == nil && !navigationIsSuspended
+    }
+    private var canAutoPrefetchOlder: Bool {
+        model.isOpeningReady && !model.isOpeningSyncing && canLoadOlder
+            && model.session.network.availability != .offline
+    }
     var body: some View {
         // A sibling overlay receives taps independently of the scroll view's
         // deceleration recognizer. The explicit return intent survives its callbacks.
@@ -95,7 +105,7 @@ struct ChatTimelineView: View {
                     releaseScrollPosition()
                     historyPosition?.cancelRestoration()
                     olderPull.begin(at: current, promptVisible: olderPromptVisible,
-                        canLoad: model.session.hasOlderItems && !model.session.isLoadingHistory && olderLoadRequest == nil && latestLoadRequest == nil)
+                        canLoad: canLoadOlder)
                     latestPull.begin(at: current, promptVisible: latestPromptVisible,
                         canLoad: model.session.hasNewerItems && !model.session.isLoadingHistory && latestLoadRequest == nil && olderLoadRequest == nil)
                 }
@@ -137,6 +147,7 @@ struct ChatTimelineView: View {
                         if latest != latestPull { latestPull = latest }
                         if older != olderPull { olderPull = older }
                     }
+                    prefetchOlderIfNeeded(value)
                 }
             }
             .onChange(of: navigationIsSuspended, initial: true) { _, suspended in
@@ -148,6 +159,7 @@ struct ChatTimelineView: View {
                 } else {
                     scrolling.phaseChanged(nativePhase, viewport: viewport)
                     if let historyLayout { historyDidLayOut(historyLayout) }
+                    prefetchOlderIfNeeded(viewport)
                 }
             }
             .onChange(of: model.session.pendingMessages.last?.id) { _, id in
@@ -160,7 +172,13 @@ struct ChatTimelineView: View {
                 scrolling.setInteractionPresented(presented)
             }
             .onChange(of: model.isOpeningReady, initial: true) { _, ready in
-                if ready { scrolling.open(interactionPresented: hasInteractions) }
+                if ready {
+                    scrolling.open(interactionPresented: hasInteractions)
+                    prefetchOlderIfNeeded(viewport)
+                }
+            }
+            .onChange(of: model.isOpeningSyncing) { _, syncing in
+                if !syncing { prefetchOlderIfNeeded(viewport) }
             }
             .onChange(of: scrolling.navigationGeneration) { _, _ in
                 releaseScrollPosition()
@@ -184,9 +202,13 @@ struct ChatTimelineView: View {
             }
             .task(id: olderLoadRequest) {
                 guard let request = olderLoadRequest else { return }
-                await model.session.loadOlder()
+                let loaded = await model.session.loadOlder()
                 guard !Task.isCancelled, historyPosition?.id == request else { return }
-                if !model.session.isValid { historyPosition = nil; olderLoadRequest = nil; return }
+                guard model.session.isValid, loaded else {
+                    historyPosition = nil
+                    olderLoadRequest = nil
+                    return
+                }
                 historyPosition?.receivedPage(firstRowID: model.session.timeline.first { $0.value.isVisibleInChat }?.id)
             }
             .task(id: HistorySettlement(id: historyPosition?.id, ready: historyPosition?.isReadyToFinish == true,
@@ -234,10 +256,14 @@ struct ChatTimelineView: View {
             keyboardIsVisible = false
         }
     }
+    private func prefetchOlderIfNeeded(_ candidate: TimelineViewport) {
+        guard olderPrefetch.shouldBegin(in: candidate, canLoad: canAutoPrefetchOlder) else { return }
+        loadOlder()
+    }
     private func loadOlder() {
-        guard model.session.isValid, model.session.hasOlderItems,
-              !model.session.isLoadingHistory, olderLoadRequest == nil, latestLoadRequest == nil else { return }
+        guard canLoadOlder else { return }
         olderPull.cancel(); latestPull.cancel()
+        olderPrefetch.requestStarted()
         scrolling.browseHistory()
         position.isPositionedByUser = true
         let layout = historyLayout.flatMap { $0.firstRowID == model.timeline.rows.first?.id ? $0 : nil }
@@ -275,7 +301,8 @@ struct ChatTimelineView: View {
         historyUpdates.submit(layout) { layout in
             if historyLayout != layout { historyLayout = layout }
             guard !navigationIsSuspended, var restoration = historyPosition else { return }
-            let offset = restoration.laidOut(layout, generation: scrolling.navigationGeneration)
+            let offset = restoration.laidOut(layout, generation: scrolling.navigationGeneration,
+                readingOffset: viewport.offsetY)
             if historyPosition != restoration { historyPosition = restoration }
             guard let offset else { return }
             var transaction = Transaction(animation: nil)

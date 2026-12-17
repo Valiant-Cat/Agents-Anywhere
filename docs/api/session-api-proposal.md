@@ -263,9 +263,15 @@ Query modes:
 
 ```text
 ?mode=latest&limit=200
+?mode=latest&turnLimit=5&limit=100
 ?mode=changes&afterSeq=123&limit=200
 ?mode=history&beforeOrderSeq=456&limit=100
+?mode=history&beforeOrderSeq=456&turnLimit=5&limit=100
 ```
+
+`turnLimit` is optional for `latest` and `history`. It selects that many visible
+user turns while `limit` remains the maximum number of returned records.
+`changes` does not accept `turnLimit`.
 
 Response:
 

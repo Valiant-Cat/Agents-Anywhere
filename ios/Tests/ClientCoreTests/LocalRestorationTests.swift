@@ -41,28 +41,60 @@ import Testing
         #expect(http.calls.isEmpty && value.items.first?.displayText == "Hello")
         #expect(model.draft == "离线草稿" && !model.runtime.isFresh && !model.canSend)
         let chat = SessionChatModel(session: model, repository: restored, attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
-        #expect(!chat.isOpeningPrepared && chat.timeline.rows.isEmpty)
+        #expect(chat.isOpeningReady && chat.timeline.rows.count == 1)
         await chat.prepareOpening()
         #expect(chat.isOpeningReady && chat.timeline.rows.count == 1)
         #expect(http.calls.isEmpty)
         #expect(chat.headerStatus == .networkOffline)
         restored.reset(); await store.close(removing: true)
     }
-    @Test func openingLargeDiskCacheOfflineStillStartsWithOnePage() async throws {
+    @Test func restoredDiskSessionProjectsBeforeTheChatViewMounts() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let store = V2LocalStore(directory: url)
+        let first = repo(TestHTTPTransport(), local: store)
+        let data = try await first.load(sessionId: "session")
+        let session = first.session(id: "session")
+        session.draft = "本地草稿"
+        await store.saveSession(V2SessionArchive(data: data, model: session))
+        first.reset()
+
+        let http = TestHTTPTransport()
+        let restored = repo(http, local: V2LocalStore(directory: url))
+        await restored.restoreCachedSession(id: "session")
+        let chat = SessionChatModel(session: restored.session(id: "session"), repository: restored,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+        #expect(chat.isOpeningReady && chat.timeline.rows.count == 1)
+        #expect(chat.session.draft == "本地草稿" && http.calls.isEmpty)
+        restored.reset(); await store.close(removing: true)
+    }
+    @Test func openingLargeDiskCacheOfflineStillStartsWithFiveTurns() async throws {
         let url = location(); defer { try? FileManager.default.removeItem(at: url) }
         let store = V2LocalStore(directory: url)
         let http = TestHTTPTransport()
         let first = repo(http, local: store)
-        let data = V2SessionData(snapshot: try snapshot(items: (1...300).map {
-            try itemObject(id: "item-\($0)", order: $0)
-        }))
+        var items: [[String: Any]] = []
+        for turn in 1...150 {
+            items.append(try itemObject(
+                id: "user-\(turn)",
+                order: turn * 2 - 1,
+                text: "Question \(turn)",
+                role: "user",
+                sourceType: "userMessage"
+            ))
+            items.append(try itemObject(
+                id: "assistant-\(turn)",
+                order: turn * 2,
+                text: "Answer \(turn)"
+            ))
+        }
+        let data = V2SessionData(snapshot: try snapshot(items: items, hasMore: true))
         let session = first.session(id: "session")
         session.draft = "Keep my draft"
         await store.saveSession(V2SessionArchive(data: data, model: session))
         let restored = repo(http, local: store)
         restored.updateConnectivity(.init(availability: .offline))
         let opening = try await restored.open(sessionId: "session")
-        #expect(opening.items.map(\.orderSeq) == Array(201...300))
+        #expect(opening.items.map(\.orderSeq) == Array(291...300))
         #expect(opening.hasOlderItems && !opening.hasNewerItems && http.calls.isEmpty)
         #expect(restored.session(id: "session").draft == "Keep my draft")
         restored.reset(); first.reset(); await store.close(removing: true)

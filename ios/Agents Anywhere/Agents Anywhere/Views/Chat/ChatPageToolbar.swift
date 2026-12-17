@@ -69,6 +69,10 @@ struct ChatPageToolbar: ViewModifier {
                     }
                 }
             }
+            // The principal placement centers its content by default. The
+            // editor role keeps the title region leading-aligned between the
+            // native leading and trailing button groups.
+            .toolbarRole(alignsTitleLeading ? .editor : .automatic)
     }
 }
 

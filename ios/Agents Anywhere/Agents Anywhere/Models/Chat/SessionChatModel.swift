@@ -67,8 +67,13 @@ final class SessionChatModel {
     init(session: V2SessionModel, repository: V2SessionRepository, attachments: V2AttachmentService, files: V2WorkspaceFilesService? = nil, workflowAPI: V2RuntimeWorkflowAPI? = nil) {
         self.session = session; self.repository = repository; self.attachments = attachments
         self.files = files; self.workflowAPI = workflowAPI
-        // Cached history can still be expensive to project. prepareOpening()
-        // performs that work after the page's navigation transition settles.
+        // Publish an already-restored page before the first view pass. Cold
+        // sessions without local history still keep the opening skeleton until
+        // the network snapshot arrives.
+        if let cached = repository.cachedOpening(sessionId: session.id) {
+            timeline.presentOpening(cached.items, pendingMessages: session.pendingMessages)
+            isOpeningPrepared = true
+        }
     }
 
     var isRunning: Bool {
@@ -280,14 +285,15 @@ final class SessionChatModel {
         // the same turn instead of making the page wait for a network refresh.
         await repository.restoreCachedSession(id: session.id)
         guard session.isValid, !Task.isCancelled else { return }
-        if let cached = repository.cachedOpening(sessionId: session.id) {
+        if let cached = repository.cachedOpening(sessionId: session.id),
+           !timeline.hasPresentedSnapshot {
             timeline.presentOpening(cached.items, pendingMessages: session.pendingMessages)
             isOpeningPrepared = true
         }
 
         do {
             // Both cold and cached visits begin with one latest page. Older
-            // records are added only by the user's explicit history requests.
+            // records are added as the reader approaches the top or requests them.
             let opened = try await repository.open(sessionId: session.id)
             guard session.isValid, !Task.isCancelled else { return }
             timeline.presentOpening(opened.items, pendingMessages: session.pendingMessages)

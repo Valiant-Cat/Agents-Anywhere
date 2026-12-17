@@ -18,4 +18,5 @@ nonisolated struct TimelineViewport: Equatable {
         self.topInset = topInset
     }
     var isMeasured: Bool { visibleHeight > 0 }
+    var distanceFromTop: CGFloat { max(0, offsetY + topInset) }
 }

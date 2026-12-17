@@ -17,16 +17,19 @@ nonisolated struct TimelineHistoryPosition: Equatable {
     let id: Int
     let origin: TimelineHistoryLayout?
     private let originOffset: CGFloat
+    private let topInset: CGFloat
     private var latestLayout: TimelineHistoryLayout?
     private var hasReceivedPage = false
     private var expectedFirstRowID: String?
     private var restorationCancelled = false
+    private var baseOffset: CGFloat?
     private(set) var restoredOffset: CGFloat?
 
     init(id: Int, layout: TimelineHistoryLayout?, offsetY: CGFloat, topInset: CGFloat) {
         self.id = id
         origin = layout
         latestLayout = layout
+        self.topInset = topInset
         // An outward pull can still be bouncing when the request starts.
         originOffset = max(-topInset, offsetY)
     }
@@ -42,12 +45,19 @@ nonisolated struct TimelineHistoryPosition: Equatable {
 
     mutating func cancelRestoration() { restorationCancelled = true }
 
-    mutating func laidOut(_ layout: TimelineHistoryLayout, generation: Int) -> CGFloat? {
+    mutating func laidOut(_ layout: TimelineHistoryLayout, generation: Int,
+                          readingOffset: CGFloat? = nil) -> CGFloat? {
         latestLayout = layout
         guard !restorationCancelled, generation == id, let origin,
               layout.anchorRowID == origin.anchorRowID, layout.edge == origin.edge,
               layout.firstRowID != origin.firstRowID else { return nil }
-        let offset = originOffset + layout.y - origin.y
+        // A prefetch can start while momentum is still carrying the reader.
+        // Capture that latest offset once the prepended page lays out, then
+        // retain it across later Markdown measurements.
+        if baseOffset == nil {
+            baseOffset = max(-topInset, readingOffset ?? originOffset)
+        }
+        let offset = (baseOffset ?? originOffset) + layout.y - origin.y
         guard abs(offset - (restoredOffset ?? originOffset)) > 0.5 else { return nil }
         restoredOffset = offset
         return offset

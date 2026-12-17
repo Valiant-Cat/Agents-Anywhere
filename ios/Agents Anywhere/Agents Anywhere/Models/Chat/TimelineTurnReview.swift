@@ -96,7 +96,7 @@ struct TimelineTurnReview: Hashable {
 extension V2TimelineItem {
     var isFileChange: Bool { type == .fileChange || raw["content"]?["kind"] == .string("file_change") }
     var startsVisibleTurn: Bool {
-        guard type == .message, role == .user else { return false }
+        guard status != .hidden, type == .message, role == .user else { return false }
         if TimelineText.first(source["itemType"], source["rawType"]) == "steeringUserMessage" { return false }
         return true
     }

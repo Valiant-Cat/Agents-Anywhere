@@ -938,6 +938,7 @@ async def session_timeline(
     after_seq: int = Query(0, alias="afterSeq", ge=0),
     before_order_seq: int | None = Query(None, alias="beforeOrderSeq", ge=1),
     mode: str = Query("latest", pattern="^(latest|changes|history)$"),
+    turn_limit: int | None = Query(None, alias="turnLimit", ge=1, le=50),
     limit: int = Query(100, ge=1, le=500),
     user_id: str = Depends(current_user_id),
     db: Store = Depends(get_store),
@@ -949,22 +950,42 @@ async def session_timeline(
         await db.get_session(session_id, user_id=user_id)
         async with timeline_write_buffer.session_fence(session_id):
             if mode == "latest":
-                items, has_more = await db.list_timeline_latest(
-                    session_id=session_id,
-                    limit=limit,
-                )
+                if turn_limit is None:
+                    items, has_more = await db.list_timeline_latest(
+                        session_id=session_id,
+                        limit=limit,
+                    )
+                else:
+                    items, has_more = await db.list_timeline_latest_turns(
+                        session_id=session_id,
+                        turns=turn_limit,
+                        limit=limit,
+                    )
             elif mode == "history":
                 if before_order_seq is None:
                     raise HTTPException(
                         status_code=422,
                         detail="beforeOrderSeq is required for history mode",
                     )
-                items, has_more = await db.list_timeline_before_order_seq(
-                    session_id=session_id,
-                    before_order_seq=before_order_seq,
-                    limit=limit,
-                )
+                if turn_limit is None:
+                    items, has_more = await db.list_timeline_before_order_seq(
+                        session_id=session_id,
+                        before_order_seq=before_order_seq,
+                        limit=limit,
+                    )
+                else:
+                    items, has_more = await db.list_timeline_before_order_seq_turns(
+                        session_id=session_id,
+                        before_order_seq=before_order_seq,
+                        turns=turn_limit,
+                        limit=limit,
+                    )
             else:
+                if turn_limit is not None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="turnLimit is only supported for latest and history modes",
+                    )
                 items, has_more = await db.list_timeline_since(
                     session_id=session_id,
                     after_seq=after_seq,
@@ -993,6 +1014,7 @@ async def session_timeline(
 async def session_snapshot(
     session_id: str,
     background_tasks: BackgroundTasks,
+    turn_limit: int | None = Query(None, alias="turnLimit", ge=1, le=50),
     limit: int = Query(100, ge=1, le=500),
     user_id: str = Depends(current_user_id),
     db: Store = Depends(get_store),
@@ -1070,10 +1092,17 @@ async def session_snapshot(
         stage_started_at = time.monotonic()
         async with timeline_write_buffer.session_fence(session_id):
             session = await db.get_session(session_id, user_id=user_id)
-            items, has_more = await db.list_timeline_latest(
-                session_id=session_id,
-                limit=limit,
-            )
+            if turn_limit is None:
+                items, has_more = await db.list_timeline_latest(
+                    session_id=session_id,
+                    limit=limit,
+                )
+            else:
+                items, has_more = await db.list_timeline_latest_turns(
+                    session_id=session_id,
+                    turns=turn_limit,
+                    limit=limit,
+                )
             next_seq = await db.get_session_seq(session_id)
         session = session_with_runtime_state(session, runtime_state)
         session = await with_effective_session_connector_status(manager, session)

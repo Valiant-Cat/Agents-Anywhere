@@ -382,6 +382,235 @@ class SqlTimelineStore:
         items.reverse()
         return items, has_more
 
+    async def list_latest_turns(
+        self,
+        session_id: str,
+        *,
+        turns: int,
+        limit: int,
+    ) -> tuple[list[TimelineItem], bool]:
+        """Return at most ``turns`` complete user turns, bounded by ``limit`` rows."""
+        async with read_connection(self._engine) as conn:
+            starts = await self._visible_turn_starts(
+                conn,
+                session_id,
+                before_order_seq=None,
+                turns=turns,
+            )
+            if len(starts) < turns:
+                return await self._list_window(
+                    conn,
+                    session_id,
+                    lower_order_seq=None,
+                    before_order_seq=None,
+                    limit=limit,
+                )
+            return await self._list_turn_window(
+                conn,
+                session_id,
+                starts=starts,
+                before_order_seq=None,
+                limit=limit,
+            )
+
+    async def list_before_order_seq_turns(
+        self,
+        session_id: str,
+        *,
+        before_order_seq: int,
+        turns: int,
+        limit: int,
+    ) -> tuple[list[TimelineItem], bool]:
+        """Return up to ``turns`` turns immediately before a timeline boundary."""
+        async with read_connection(self._engine) as conn:
+            starts = await self._visible_turn_starts(
+                conn,
+                session_id,
+                before_order_seq=before_order_seq,
+                turns=turns,
+            )
+            if len(starts) < turns:
+                return await self._list_window(
+                    conn,
+                    session_id,
+                    lower_order_seq=None,
+                    before_order_seq=before_order_seq,
+                    limit=limit,
+                )
+            return await self._list_turn_window(
+                conn,
+                session_id,
+                starts=starts,
+                before_order_seq=before_order_seq,
+                limit=limit,
+            )
+
+    async def _visible_turn_starts(
+        self,
+        conn: Any,
+        session_id: str,
+        *,
+        before_order_seq: int | None,
+        turns: int,
+    ) -> list[int]:
+        starts: list[int] = []
+        remaining = turns
+        upper = before_order_seq
+        batch_size = max(16, turns * 4)
+        while remaining > 0:
+            statement = select(
+                timeline_items.c.order_seq,
+                timeline_items.c.payload_json,
+            ).where(
+                timeline_items.c.session_id == session_id,
+                timeline_items.c.type == "message",
+                timeline_items.c.role == "user",
+                timeline_items.c.status != "hidden",
+            )
+            if upper is not None:
+                statement = statement.where(timeline_items.c.order_seq < upper)
+            rows = (
+                await conn.execute(
+                    statement.order_by(
+                        timeline_items.c.order_seq.desc(),
+                        timeline_items.c.updated_seq.desc(),
+                        timeline_items.c.id.desc(),
+                    ).limit(batch_size)
+                )
+            ).mappings().all()
+            if not rows:
+                break
+            for row in rows:
+                item = TimelineItem.model_validate_json(row["payload_json"])
+                if item.source.itemType == "steeringUserMessage":
+                    continue
+                if starts and starts[-1] == item.orderSeq:
+                    continue
+                starts.append(item.orderSeq)
+                remaining -= 1
+                if remaining == 0:
+                    break
+            if remaining > 0 and len(rows) == batch_size:
+                upper = int(rows[-1]["order_seq"])
+                continue
+            break
+        return starts
+
+    async def _list_window(
+        self,
+        conn: Any,
+        session_id: str,
+        *,
+        lower_order_seq: int | None,
+        before_order_seq: int | None,
+        limit: int | None,
+    ) -> tuple[list[TimelineItem], bool]:
+        rows = await self._window_rows(
+            conn,
+            session_id,
+            lower_order_seq=lower_order_seq,
+            before_order_seq=before_order_seq,
+            limit=None if limit is None else limit + 1,
+        )
+        if limit is None:
+            has_more = False
+            selected = rows
+        else:
+            has_more = len(rows) > limit
+            selected = rows[:limit]
+        items = [TimelineItem.model_validate_json(row["payload_json"]) for row in selected]
+        items.reverse()
+        if not has_more and items:
+            has_more = await self._older_rows_exist(
+                conn,
+                session_id,
+                before_order_seq=items[0].orderSeq,
+            )
+        return items, has_more
+
+    async def _list_turn_window(
+        self,
+        conn: Any,
+        session_id: str,
+        *,
+        starts: list[int],
+        before_order_seq: int | None,
+        limit: int,
+    ) -> tuple[list[TimelineItem], bool]:
+        """Keep complete turns, dropping oldest whole turns if the row cap is exceeded."""
+
+        selected_starts = list(starts)
+        while True:
+            lower = selected_starts[-1]
+            rows = await self._window_rows(
+                conn,
+                session_id,
+                lower_order_seq=lower,
+                before_order_seq=before_order_seq,
+                limit=limit + 1,
+            )
+            if len(rows) <= limit:
+                break
+            if len(selected_starts) == 1:
+                rows = rows[:limit]
+                break
+            selected_starts.pop()
+
+        items = [TimelineItem.model_validate_json(row["payload_json"]) for row in rows]
+        items.reverse()
+        has_more = False
+        if items:
+            has_more = await self._older_rows_exist(
+                conn,
+                session_id,
+                before_order_seq=items[0].orderSeq,
+            )
+        return items, has_more
+
+    async def _window_rows(
+        self,
+        conn: Any,
+        session_id: str,
+        *,
+        lower_order_seq: int | None,
+        before_order_seq: int | None,
+        limit: int | None,
+    ) -> list[Any]:
+        statement = timeline_items.select().where(
+            timeline_items.c.session_id == session_id,
+        )
+        if lower_order_seq is not None:
+            statement = statement.where(timeline_items.c.order_seq >= lower_order_seq)
+        if before_order_seq is not None:
+            statement = statement.where(timeline_items.c.order_seq < before_order_seq)
+        statement = statement.order_by(
+            timeline_items.c.order_seq.desc(),
+            timeline_items.c.updated_seq.desc(),
+            timeline_items.c.id.desc(),
+        )
+        if limit is not None:
+            statement = statement.limit(limit)
+        return list((await conn.execute(statement)).mappings().all())
+
+    async def _older_rows_exist(
+        self,
+        conn: Any,
+        session_id: str,
+        *,
+        before_order_seq: int,
+    ) -> bool:
+        older = (
+            await conn.execute(
+                select(timeline_items.c.id)
+                .where(
+                    timeline_items.c.session_id == session_id,
+                    timeline_items.c.order_seq < before_order_seq,
+                )
+                .limit(1)
+            )
+        ).first()
+        return older is not None
+
     async def list_before_order_seq(
         self, session_id: str, *, before_order_seq: int, limit: int
     ) -> tuple[list[TimelineItem], bool]:

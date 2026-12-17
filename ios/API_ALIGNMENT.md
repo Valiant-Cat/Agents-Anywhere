@@ -72,7 +72,11 @@ observable objects. Dashboard reads also reject late results from an old scope.
   per session, and model/permission catalogs for 30 seconds. Active subscriptions
   and sessions with drafts or unresolved sends are protected from eviction.
   A user browsing older history retains that window and explicitly loads latest
-  to return to the tail. No automatic history/media prefetch runs on cellular.
+  to return to the tail. Opening starts with the latest five visible user turns,
+  and older timeline pages prefetch five turns at a time near the top; media
+  prefetch remains separate. `turnLimit` requests the turn window from the
+  Server, while client-side trimming keeps older Servers and cached archives on
+  the same page boundary.
 - Snapshot, history, recovery and catalog reads coalesce per session. Versions
   reject stale in-flight results after refresh, reset or catalog invalidation.
   Item revisions prevent older history from overwriting streamed content.

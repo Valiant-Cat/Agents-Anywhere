@@ -12,10 +12,15 @@ protocol V2SessionAPIProtocol {
     func markRead(sessionIds: [V2SessionID]) async throws -> V2SessionBulkActionResponse
     func archive(sessionIds: [V2SessionID]) async throws -> V2SessionBulkActionResponse
     func unarchive(sessionIds: [V2SessionID]) async throws -> V2SessionBulkActionResponse
-    func snapshot(sessionId: V2SessionID, limit: Int) async throws -> V2SessionSnapshot
-    func latestTimeline(sessionId: V2SessionID, limit: Int) async throws -> V2SessionTimelinePage
+    func snapshot(sessionId: V2SessionID, limit: Int, turnLimit: Int?) async throws -> V2SessionSnapshot
+    func latestTimeline(sessionId: V2SessionID, limit: Int, turnLimit: Int?) async throws -> V2SessionTimelinePage
     func timelineChanges(sessionId: V2SessionID, afterSeq: Int, limit: Int) async throws -> V2SessionTimelinePage
-    func timelineHistory(sessionId: V2SessionID, beforeOrderSeq: Int, limit: Int) async throws -> V2SessionTimelinePage
+    func timelineHistory(
+        sessionId: V2SessionID,
+        beforeOrderSeq: Int,
+        limit: Int,
+        turnLimit: Int?
+    ) async throws -> V2SessionTimelinePage
 }
 
 struct V2SessionAPI: V2SessionAPIProtocol {
@@ -82,17 +87,34 @@ struct V2SessionAPI: V2SessionAPIProtocol {
         try await bulkAction(path: "/sessions/unarchive", sessionIds: sessionIds)
     }
 
-    func snapshot(sessionId: V2SessionID, limit: Int) async throws -> V2SessionSnapshot {
+    func snapshot(
+        sessionId: V2SessionID,
+        limit: Int,
+        turnLimit: Int? = nil
+    ) async throws -> V2SessionSnapshot {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let turnLimit {
+            query.append(URLQueryItem(name: "turnLimit", value: String(turnLimit)))
+        }
         let request = HTTPRequest<EmptyRequestBody, V2SessionSnapshot>(
             method: .get,
             path: sessionPath(sessionId, suffix: "snapshot"),
-            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+            queryItems: query
         )
         return try await transport.send(request)
     }
 
-    func latestTimeline(sessionId: V2SessionID, limit: Int) async throws -> V2SessionTimelinePage {
-        try await timeline(sessionId: sessionId, mode: .latest, limit: limit)
+    func latestTimeline(
+        sessionId: V2SessionID,
+        limit: Int,
+        turnLimit: Int? = nil
+    ) async throws -> V2SessionTimelinePage {
+        try await timeline(
+            sessionId: sessionId,
+            mode: .latest,
+            limit: limit,
+            turnLimit: turnLimit
+        )
     }
 
     func timelineChanges(sessionId: V2SessionID, afterSeq: Int, limit: Int) async throws -> V2SessionTimelinePage {
@@ -102,13 +124,15 @@ struct V2SessionAPI: V2SessionAPIProtocol {
     func timelineHistory(
         sessionId: V2SessionID,
         beforeOrderSeq: Int,
-        limit: Int
+        limit: Int,
+        turnLimit: Int? = nil
     ) async throws -> V2SessionTimelinePage {
         try await timeline(
             sessionId: sessionId,
             mode: .history,
             beforeOrderSeq: beforeOrderSeq,
-            limit: limit
+            limit: limit,
+            turnLimit: turnLimit
         )
     }
 
@@ -139,7 +163,8 @@ struct V2SessionAPI: V2SessionAPIProtocol {
         mode: V2TimelineMode,
         afterSeq: Int? = nil,
         beforeOrderSeq: Int? = nil,
-        limit: Int
+        limit: Int,
+        turnLimit: Int? = nil
     ) async throws -> V2SessionTimelinePage {
         var queryItems = [
             URLQueryItem(name: "mode", value: mode.rawValue),
@@ -150,6 +175,9 @@ struct V2SessionAPI: V2SessionAPIProtocol {
         }
         if let beforeOrderSeq {
             queryItems.append(URLQueryItem(name: "beforeOrderSeq", value: String(beforeOrderSeq)))
+        }
+        if let turnLimit {
+            queryItems.append(URLQueryItem(name: "turnLimit", value: String(turnLimit)))
         }
         let request = HTTPRequest<EmptyRequestBody, V2SessionTimelinePage>(
             method: .get,

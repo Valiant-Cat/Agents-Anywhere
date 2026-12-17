@@ -102,7 +102,7 @@ final class V2SessionRepository {
     func cachedOpening(sessionId: V2SessionID) -> V2SessionData? {
         guard let entry = entries[sessionId] else { return nil }
         touch(entry)
-        if entry.projection?.limitToLatest(100) == true { emit(entry) }
+        if entry.projection?.limitToLatestTurns(V2TimelinePaging.defaultTurns) == true { emit(entry) }
         return entry.projection?.data
     }
 
@@ -116,8 +116,8 @@ final class V2SessionRepository {
         return try await hydrate(entry)
     }
 
-    /// A page visit starts with the latest 100 records, including cached visits.
-    /// Explicit history loads may then accumulate additional 100-record pages.
+    /// A page visit starts with the latest five visible turns, including cached
+    /// visits. History loads then accumulate additional five-turn pages.
     func open(sessionId: V2SessionID) async throws -> V2SessionData {
         let entry = entry(for: sessionId)
         _ = try await load(sessionId: sessionId)
@@ -128,9 +128,13 @@ final class V2SessionRepository {
         entry.historyTask = nil
         // Trim before a possible latest-page request so an offline fallback
         // also stays bounded and cannot remount the entire cached history.
-        if entry.projection?.limitToLatest(100) == true { emit(entry) }
+        if entry.projection?.limitToLatestTurns(V2TimelinePaging.defaultTurns) == true { emit(entry) }
         if entry.projection?.data.hasNewerItems == true {
-            return try await loadLatest(sessionId: sessionId, limit: 100)
+            return try await loadLatest(
+                sessionId: sessionId,
+                limit: V2TimelinePaging.itemLimit,
+                turnLimit: V2TimelinePaging.defaultTurns
+            )
         }
         return entry.projection!.data
     }
@@ -168,7 +172,9 @@ final class V2SessionRepository {
         guard isCurrent(entry), entry.projection == nil, !entry.hasReadLocal else { return }
         entry.hasReadLocal = true; entry.localReadTask = nil
         guard let saved, saved.archive.session.id == id else { return }
-        entry.projection = saved.archive.projection(items: saved.items, maximumItems: policy.maximumTimelineItems)
+        var projection = saved.archive.projection(items: saved.items, maximumItems: policy.maximumTimelineItems)
+        projection.limitToLatestTurns(V2TimelinePaging.defaultTurns)
+        entry.projection = projection
         entry.model.restoreLocal(saved.archive)
         emit(entry, persist: false)
     }
@@ -232,7 +238,11 @@ final class V2SessionRepository {
         return try await hydrate(entry)
     }
 
-    func loadOlder(sessionId: V2SessionID, limit: Int = 100) async throws -> V2SessionData {
+    func loadOlder(
+        sessionId: V2SessionID,
+        limit: Int = V2TimelinePaging.itemLimit,
+        turnLimit: Int? = V2TimelinePaging.defaultTurns
+    ) async throws -> V2SessionData {
         try requireNetwork()
         _ = try await load(sessionId: sessionId)
         let entry = entry(for: sessionId)
@@ -244,9 +254,17 @@ final class V2SessionRepository {
         let version = entry.readVersion
         let task = Task { [self] in
             defer { if entry.readVersion == version { entry.historyTask = nil } }
-            let page = try await detail.loadOlderItems(sessionId: sessionId, beforeOrderSeq: before, limit: limit)
+            let page = try await detail.loadOlderItems(
+                sessionId: sessionId,
+                beforeOrderSeq: before,
+                limit: limit,
+                turnLimit: turnLimit
+            )
             try requireCurrent(entry, version: version)
-            entry.projection?.applyHistory(page)
+            let bounded = turnLimit.map {
+                V2SessionProjection.trimmedPage(page, turnLimit: $0)
+            } ?? page
+            entry.projection?.applyHistory(bounded)
             emit(entry)
             return entry.projection!.data
         }
@@ -254,7 +272,11 @@ final class V2SessionRepository {
         return try await task.value
     }
 
-    func loadLatest(sessionId: V2SessionID, limit: Int = 100) async throws -> V2SessionData {
+    func loadLatest(
+        sessionId: V2SessionID,
+        limit: Int = V2TimelinePaging.itemLimit,
+        turnLimit: Int? = V2TimelinePaging.defaultTurns
+    ) async throws -> V2SessionData {
         try requireNetwork()
         _ = try await load(sessionId: sessionId)
         let entry = entry(for: sessionId)
@@ -262,9 +284,16 @@ final class V2SessionRepository {
         entry.historyTask?.cancel()
         entry.historyTask = nil
         let version = entry.readVersion
-        let page = try await detail.latestItems(sessionId: sessionId, limit: limit)
+        let page = try await detail.latestItems(
+            sessionId: sessionId,
+            limit: limit,
+            turnLimit: turnLimit
+        )
         try requireCurrent(entry, version: version)
-        entry.projection?.applyLatest(page)
+        let bounded = turnLimit.map {
+            V2SessionProjection.trimmedPage(page, turnLimit: $0)
+        } ?? page
+        entry.projection?.applyLatest(bounded)
         emit(entry)
         return entry.projection!.data
     }
@@ -511,11 +540,16 @@ final class V2SessionRepository {
                 if entry.readVersion == version { entry.loadTask = nil }
                 evict()
             }
-            let snapshot = try await detail.load(sessionId: entry.id)
+            let snapshot = try await detail.load(
+                sessionId: entry.id,
+                itemLimit: V2TimelinePaging.itemLimit,
+                turnLimit: V2TimelinePaging.defaultTurns
+            )
             try requireCurrent(entry, version: version)
             guard snapshot.session.id == entry.id else { throw CacheError.invalidated }
             let observedQueue = entry.projection?.data.queue
             entry.projection = V2SessionProjection(snapshot: snapshot, maximumItems: policy.maximumTimelineItems)
+            entry.projection?.limitToLatestTurns(V2TimelinePaging.defaultTurns)
             // A queue event may have overtaken this snapshot; the newer revision wins.
             if let observedQueue { entry.projection?.applyQueue(observedQueue) }
             invalidateCatalogs(entry)

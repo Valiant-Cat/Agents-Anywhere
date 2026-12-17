@@ -20,10 +20,28 @@ func snapshot(id: String = "session", items: [[String: Any]]? = nil, hasMore: Bo
     return try decode(object)
 }
 
-func itemObject(id: String = "item", sessionID: String = "session", order: Int = 1, revision: Int = 1, seq: Int = 10, text: String = "Hello", clientID: String? = nil) throws -> [String: Any] {
+func itemObject(
+    id: String = "item",
+    sessionID: String = "session",
+    order: Int = 1,
+    revision: Int = 1,
+    seq: Int = 10,
+    text: String = "Hello",
+    clientID: String? = nil,
+    role: String? = nil,
+    sourceType: String? = nil,
+    status: String? = nil
+) throws -> [String: Any] {
     var item = (try fixtureObject("timeline")["items"] as! [[String: Any]])[0]
     item["id"] = id; item["sessionId"] = sessionID; item["orderSeq"] = order
     item["revision"] = revision; item["updatedSeq"] = seq; item["content"] = ["text": text]
+    if let role { item["role"] = role }
+    if let sourceType {
+        var source = item["source"] as? [String: Any] ?? [:]
+        source["itemType"] = sourceType
+        item["source"] = source
+    }
+    if let status { item["status"] = status }
     if let clientID { item["role"] = "user"; item["source"] = ["clientMessageId": clientID] }
     return item
 }

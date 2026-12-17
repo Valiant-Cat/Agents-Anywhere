@@ -1,5 +1,10 @@
 import Foundation
 
+nonisolated enum V2TimelinePaging {
+    static let defaultTurns = 5
+    static let itemLimit = 100
+}
+
 /// Reduces server projections without network I/O or UI state. Live projections may
 /// change A -> B -> A at the same durable sequence and must not use event-ID dedup.
 struct V2SessionProjection {
@@ -143,6 +148,49 @@ struct V2SessionProjection {
         data.items = Array(data.items.suffix(count))
         data.hasOlderItems = true
         return true
+    }
+
+    /// Opening and re-opening always return to the latest visible user turns,
+    /// even when an older Server ignored ``turnLimit`` and returned a full
+    /// record page. Sessions without visible user boundaries fall back to the
+    /// existing bounded item page.
+    @discardableResult mutating func limitToLatestTurns(_ count: Int) -> Bool {
+        let window = Self.turnWindow(data.items, turns: count)
+        guard window.omittedOlderItems else { return false }
+        data.items = window.items
+        data.hasOlderItems = true
+        return true
+    }
+
+    static func trimmedPage(
+        _ page: V2SessionTimelinePage,
+        turnLimit: Int
+    ) -> V2SessionTimelinePage {
+        let window = turnWindow(page.items, turns: turnLimit)
+        guard window.omittedOlderItems else { return page }
+        return V2SessionTimelinePage(
+            sessionId: page.sessionId,
+            items: window.items,
+            nextSeq: page.nextSeq,
+            hasMore: true,
+            serverTime: page.serverTime
+        )
+    }
+
+    private static func turnWindow(
+        _ items: [V2TimelineItem],
+        turns: Int
+    ) -> (items: [V2TimelineItem], omittedOlderItems: Bool) {
+        let turns = max(1, turns)
+        let starts = items.indices.filter { items[$0].startsVisibleTurn }
+        if starts.count > turns {
+            let start = starts[starts.count - turns]
+            return (Array(items[start...]), true)
+        }
+        if starts.isEmpty, items.count > V2TimelinePaging.itemLimit {
+            return (Array(items.suffix(V2TimelinePaging.itemLimit)), true)
+        }
+        return (items, false)
     }
 
     mutating func applyLatest(_ page: V2SessionTimelinePage) {

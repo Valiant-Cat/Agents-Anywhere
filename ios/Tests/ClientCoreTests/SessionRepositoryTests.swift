@@ -5,45 +5,66 @@ import Testing
 @testable import ClientCore
 
 @Suite @MainActor struct SessionRepositoryTests {
-    @Test func openingStartsWithOnePageAndExplicitHistoryAccumulatesAgain() async throws {
+    @Test func openingStartsWithFiveTurnsAndExplicitHistoryAccumulatesAgain() async throws {
+        func turnItems(_ turns: Range<Int>) throws -> [[String: Any]] {
+            var items: [[String: Any]] = []
+            for turn in turns {
+                items.append(try itemObject(
+                    id: "user-\(turn)",
+                    order: turn * 2 - 1,
+                    text: "Question \(turn)",
+                    role: "user",
+                    sourceType: "userMessage"
+                ))
+                items.append(try itemObject(
+                    id: "assistant-\(turn)",
+                    order: turn * 2,
+                    text: "Answer \(turn)"
+                ))
+            }
+            return items
+        }
         let http = TestHTTPTransport()
         http.respond = { call in
             if call.path.hasSuffix("snapshot") {
                 #expect(call.query.contains { $0.name == "limit" && $0.value == "100" })
+                #expect(call.query.contains { $0.name == "turnLimit" && $0.value == "5" })
                 var response = try fixtureObject("snapshot")
                 var timeline = response["timeline"] as! [String: Any]
-                timeline["items"] = try (201...300).map {
-                    try itemObject(id: "item-\($0)", order: $0)
-                }
+                // Exercise the fallback for Servers that predate turnLimit.
+                timeline["items"] = try turnItems(1..<18)
                 timeline["hasMore"] = true
                 response["timeline"] = timeline
                 return try JSONSerialization.data(withJSONObject: response)
             }
             if call.path.hasSuffix("timeline") {
                 #expect(call.query.contains { $0.name == "limit" && $0.value == "100" })
+                #expect(call.query.contains { $0.name == "turnLimit" && $0.value == "5" })
                 let before = try #require(call.query.first { $0.name == "beforeOrderSeq" }?.value.flatMap(Int.init))
-                let start = max(1, before - 100)
-                let items = try (start..<before).map { try itemObject(id: "item-\($0)", order: $0) }
+                let earlierTurns = (before - 1) / 2
+                let items = try turnItems(1..<(earlierTurns + 1))
                 return try JSONSerialization.data(withJSONObject: ["sessionId": "session", "items": items,
-                    "nextSeq": 1000, "hasMore": start > 1])
+                    "nextSeq": 1000, "hasMore": false])
             }
             return try http.defaultResponse(call)
         }
         let repo = repository(transport: http)
         defer { repo.reset() }
         let initial = try await repo.open(sessionId: "session")
-        #expect(initial.items.count == 100 && initial.items.first?.orderSeq == 201)
+        #expect(initial.items.map(\.orderSeq) == Array(25...34))
         _ = try await repo.loadOlder(sessionId: "session")
+        let accumulated = try await repo.loadOlder(sessionId: "session")
+        #expect(accumulated.items.map(\.orderSeq) == Array(5...34))
         let all = try await repo.loadOlder(sessionId: "session")
-        #expect(all.items.count == 300 && !all.hasOlderItems)
+        #expect(all.items.map(\.orderSeq) == Array(1...34) && !all.hasOlderItems)
         let requests = http.calls.count
         let reopened = try await repo.open(sessionId: "session")
-        #expect(reopened.items.map(\.orderSeq) == Array(201...300))
+        #expect(reopened.items.map(\.orderSeq) == Array(25...34))
         #expect(reopened.hasOlderItems && !reopened.hasNewerItems && reopened.cursor == initial.cursor)
         #expect(http.calls.count == requests)
         let older = try await repo.loadOlder(sessionId: "session")
-        #expect(older.items.map(\.orderSeq) == Array(101...300))
-        #expect(http.calls.last?.query.contains { $0.name == "beforeOrderSeq" && $0.value == "201" } == true)
+        #expect(older.items.map(\.orderSeq) == Array(15...34))
+        #expect(http.calls.last?.query.contains { $0.name == "beforeOrderSeq" && $0.value == "25" } == true)
     }
 
     @Test func cachedModelLookupDoesNotSubscribeItsCallerToHistoricalRows() async throws {
