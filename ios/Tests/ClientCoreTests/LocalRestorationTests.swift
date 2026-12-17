@@ -130,7 +130,7 @@ import Testing
         #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
         restored.reset()
     }
-    @Test func 已接收消息恢复后仍为成功且不重新发送() async throws {
+    @Test func 已接收消息恢复后若服务端没有记录会清理且不重新发送() async throws {
         let url = location(); defer { try? FileManager.default.removeItem(at: url) }
         let local = V2LocalStore(directory: url); let first = repo(TestHTTPTransport(), local: local)
         _ = try await first.load(sessionId: "session")
@@ -143,10 +143,74 @@ import Testing
         _ = try await restored.load(sessionId: "session")
         let model = restored.session(id: "session")
         #expect(model.pendingMessages.first?.delivery == .accepted && http.calls.isEmpty)
-        model.confirmEcho(try decode(itemObject(clientID: "accepted-client"), as: V2TimelineItem.self))
+        #expect(model.pendingMessages.first?.restoredFromArchive == true)
+        model.reconcileRestoredPendingMessages(against: [])
         #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
         restored.reset()
     }
+
+    @Test func acceptedMessageFromThisProcessIsNotDiscardedUntilServerEcho() async throws {
+        let http = TestHTTPTransport()
+        let repo = repository(transport: http)
+        defer { repo.reset() }
+        _ = try await repo.load(sessionId: "session")
+        let model = repo.session(id: "session")
+        let pending = V2PendingMessage(id: "live-client", content: "Live", attachmentIDs: [])
+        pending.update(.accepted)
+        model.stage(pending)
+        model.reconcileRestoredPendingMessages(against: [])
+        #expect(model.pendingMessages.map(\.id) == ["live-client"])
+        model.confirmEcho(try decode(itemObject(clientID: "live-client"), as: V2TimelineItem.self))
+        #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
+    }
+
+    @Test func authoritativeRefreshRemovesArchiveOnlyAcceptedBubble() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let local = V2LocalStore(directory: url); let first = repo(TestHTTPTransport(), local: local)
+        _ = try await first.load(sessionId: "session")
+        let pending = V2PendingMessage(id: "ghost-client", content: "Only on this phone", attachmentIDs: [])
+        pending.update(.accepted)
+        first.session(id: "session").stage(pending)
+        await first.flushCache(); first.reset()
+
+        let http = TestHTTPTransport(); let restored = repo(http, local: V2LocalStore(directory: url))
+        _ = try await restored.load(sessionId: "session")
+        #expect(restored.session(id: "session").pendingMessages.map(\.id) == ["ghost-client"])
+        _ = try await restored.refresh(sessionId: "session")
+        #expect(http.count("snapshot") == 1)
+        #expect(restored.session(id: "session").pendingMessages.isEmpty)
+        restored.reset()
+    }
+
+    @Test func authoritativeRefreshConfirmsRestoredBubbleWhenEchoExists() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let local = V2LocalStore(directory: url); let first = repo(TestHTTPTransport(), local: local)
+        _ = try await first.load(sessionId: "session")
+        let pending = V2PendingMessage(id: "echo-client", content: "Delivered", attachmentIDs: [])
+        pending.update(.accepted)
+        first.session(id: "session").stage(pending)
+        await first.flushCache(); first.reset()
+
+        let http = TestHTTPTransport(); let restored = repo(http, local: V2LocalStore(directory: url))
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") {
+                let object = try fixtureObject("snapshot")
+                var timeline = object["timeline"] as! [String: Any]
+                timeline["items"] = [try itemObject(id: "echo", order: 2, seq: 11, clientID: "echo-client")]
+                var updated = object
+                updated["timeline"] = timeline
+                return try JSONSerialization.data(withJSONObject: updated)
+            }
+            return try http.defaultResponse(call)
+        }
+        _ = try await restored.load(sessionId: "session")
+        #expect(restored.session(id: "session").pendingMessages.map(\.id) == ["echo-client"])
+        _ = try await restored.refresh(sessionId: "session")
+        #expect(pending.delivery == .confirmed)
+        #expect(restored.session(id: "session").pendingMessages.isEmpty)
+        restored.reset()
+    }
+
     @Test func 未知写入结果不因四百状态码而变成拒收() {
         let error = HTTPError.server(statusCode: 409, message: "结果未知",
             detail: .object(["code": .string("message_outcome_unknown")]))

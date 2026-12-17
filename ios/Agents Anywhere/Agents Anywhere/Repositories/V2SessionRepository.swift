@@ -552,6 +552,7 @@ final class V2SessionRepository {
             entry.projection?.limitToLatestTurns(V2TimelinePaging.defaultTurns)
             // A queue event may have overtaken this snapshot; the newer revision wins.
             if let observedQueue { entry.projection?.applyQueue(observedQueue) }
+            entry.model.reconcileRestoredPendingMessages(against: entry.projection?.data.items ?? [])
             invalidateCatalogs(entry)
             entry.error = nil
             emit(entry)
@@ -683,6 +684,7 @@ final class V2SessionRepository {
                 }
                 entry.projection?.advanceCursor(recovery.nextCursor)
             }
+            entry.model.reconcileRestoredPendingMessages(against: entry.projection?.data.items ?? [])
             entry.projection?.markStale()
             invalidateCatalogs(entry)
             if entry.projection?.data.session.connectorStatus == .online {

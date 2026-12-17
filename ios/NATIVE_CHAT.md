@@ -74,9 +74,11 @@ Semantic error and availability colors remain separate from the primary color.
 - Opening a session restores its latest five visible user turns before selection
   and projects it at model construction, so a returning session shows its chat
   history and composer on the first frame while the network refresh runs. Only a
-  session with no local history shows the theme-adaptive skeleton or a cold-open
-  retry. The toolbar shows “正在同步会话状态…” until the refresh settles; a
-  failed refresh keeps cached history visible instead of replacing it. Network
+  session with no local history shows the theme-adaptive record skeleton and a
+  matching composer skeleton at the bottom, or a cold-open retry. Both skeleton
+  regions share one pulse, horizontal inset, height and corner radius with the
+  real composer. The toolbar shows “正在同步会话状态…” until the refresh settles;
+  a failed refresh keeps cached history visible instead of replacing it. Network
   loading still waits for the sidebar animation's completion and another 120 ms;
   a new selection cancels the pending start, and a `StateObject` lifetime holder
   prevents parent updates from constructing and discarding another chat model.
@@ -154,12 +156,14 @@ Semantic error and availability colors remain separate from the primary color.
 - Both history prompts support a fresh 24-point outward pull and release when
   already visible: pulling past the top loads older messages, and pulling past
   the bottom loads newer records. The prompt changes to “松开加载”; tapping remains
-  available. Older history also prefetches one page when the reader enters the
-  last 0.75 viewport (clamped to 360–720 points), starting before the top prompt
-  is visible. That approach consumes the prefetch arm, so failures or short pages
-  cannot loop; leaving the prefetch zone by 96 points re-arms the next approach,
-  while a manual request always remains available. Only one history request runs
-  at a time. Inertia and viewport/content
+  available. Older history follows Desktop's automatic-loading rule: it requests
+  one five-turn page when the measured distance from the top reaches 96 points,
+  matching Web's scroll threshold. A short first page keeps requesting the next
+  page after the previous page has progressed and settled until the viewport can
+  scroll or history ends. Each request consumes the arm; only a progressing page
+  restores it, so a failed or empty page cannot loop, while leaving the zone by
+  another 96 points or making a manual request always allows an explicit retry.
+  Only one history request runs at a time. Inertia and viewport/content
   resizing cannot trigger a load. A drag during the fetch cancels pending anchor
   restoration or return to the bottom, preserving the user's new reading intent.
   Older history shows an explicit circular spinner through the presentation and
@@ -327,8 +331,11 @@ Semantic error and availability colors remain separate from the primary color.
   size tiles, matching Web's arrangement. Only visible remote images request
   thumbnails: uploaded files use the session attachment API; device paths use
   `fs/read` and its binary transfer, honoring the attachment root. Tapping device
-  files/images still opens the scoped Web preview sheet. Image frames retain the
-  same size while decoding or switching from a local preview to server content.
+  files/images still opens the scoped Web preview sheet. User-sent images keep
+  their own width until they reach the 320x280 preview limit or the available row
+  width, and stay trailing instead of stretching or centering inside a fixed
+  frame. Text bubbles share that trailing edge while keeping leading text inside
+  the bubble.
   The session owns a 16 MiB preview cache and bounded attachment metadata; cached
   previews work offline and account invalidation clears them.
 - Sending moves the committed draft into a local bubble immediately after uploads
@@ -337,7 +344,10 @@ Semantic error and availability colors remain separate from the primary color.
   `clientMessageId` reconciliation, including reordered/sparse server attachments.
   Failed or uncertain writes restore the draft only if the editor is still empty,
   never overwrite a newer draft, and never replay automatically. A compact issue
-  icon opens the existing explicit failure/uncertain-delivery actions.
+  icon opens the existing explicit failure/uncertain-delivery actions. A Server
+  acknowledgement without a timeline echo remains a clickable waiting-confirmation
+  marker, so a local bubble can always be removed instead of posing as confirmed
+  history.
 - Session and device-workspace entry points use the same `WorkspaceFilesSheet`.
   Its title remains the device name while navigating directories. A pinned,
   wrapping, selectable path above the list shows the device's resolved absolute
@@ -407,7 +417,10 @@ Launch restores the last device/New Session/session destination and available di
 content before profile validation. Message history, selected-page state, session
 text/attachment drafts, pending delivery records and thumbnails survive termination
 within the bounded cache. Pending deliveries reopen as uncertain until confirmed
-by an echo; no write is automatically replayed. New Session text/preferences are
+by an echo; no write is automatically replayed. Once an authoritative Server
+snapshot or recovery settles, restored accepted/uncertain placeholders whose
+`clientMessageId` is absent from the Server timeline are removed; if the message
+does exist remotely, its normal echo replaces the placeholder. New Session text/preferences are
 saved separately, while unsent New Session attachment picks and interaction form
 drafts remain process-local. Network failure shows a nonblocking glass notice;
 cached permissions never enable operations. The first run after the memory-only

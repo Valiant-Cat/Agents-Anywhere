@@ -262,6 +262,15 @@ import Testing
         #expect(ChatImageThumbnail.make(data: Data("not an image".utf8)) == nil)
     }
 
+    @Test func conversationImagesStayAtNaturalSizeUntilTheyReachPreviewBounds() {
+        #expect(ChatImageDisplay.fittedSize(for: CGSize(width: 120, height: 80)) == CGSize(width: 120, height: 80))
+        let portrait = ChatImageDisplay.fittedSize(for: CGSize(width: 300, height: 1200))
+        let landscape = ChatImageDisplay.fittedSize(for: CGSize(width: 1200, height: 300))
+        #expect(portrait == CGSize(width: 70, height: 280))
+        #expect(landscape == CGSize(width: 320, height: 80))
+        #expect(ChatImageDisplay.fittedSize(for: .zero) == .zero)
+    }
+
     @Test func deviceThumbnailUsesFSReadAndItsCachedPreviewWorksOffline() async throws {
         let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

@@ -1,28 +1,34 @@
 import Foundation
 
-/// Starts one older-page request while the reader is still approaching the
-/// top. The arm is consumed before the request so a failed or very short page
-/// cannot retry in a geometry feedback loop.
+/// Starts one older-page request at the same 96-point threshold as Desktop.
+/// The arm is consumed before the request, then restored only after a page
+/// made progress. A failed or empty page therefore cannot retry in a geometry
+/// feedback loop, while a short first page can keep filling the viewport one
+/// page at a time.
 nonisolated struct TimelineHistoryPrefetch: Equatable {
-    private static let viewportFraction: CGFloat = 0.75
-    private static let minimumDistance: CGFloat = 360
-    private static let maximumDistance: CGFloat = 720
+    static let triggerDistance: CGFloat = 96
     private static let rearmMargin: CGFloat = 96
     private var isArmed = true
 
-    static func distance(for viewport: TimelineViewport) -> CGFloat {
-        min(max(viewport.visibleHeight * viewportFraction, minimumDistance), maximumDistance)
+    static func needsOlderPage(in viewport: TimelineViewport) -> Bool {
+        viewport.isMeasured && viewport.contentHeight <= viewport.visibleHeight
     }
 
     mutating func shouldBegin(in viewport: TimelineViewport, canLoad: Bool) -> Bool {
         guard viewport.isMeasured else { return false }
-        let distance = Self.distance(for: viewport)
-        if viewport.distanceFromTop > distance + Self.rearmMargin {
+        if viewport.distanceFromTop > Self.triggerDistance + Self.rearmMargin {
             isArmed = true
         }
-        guard canLoad, isArmed, viewport.distanceFromTop <= distance else { return false }
+        let withinTrigger = viewport.distanceFromTop <= Self.triggerDistance
+            || Self.needsOlderPage(in: viewport)
+        guard canLoad, isArmed, withinTrigger else { return false }
         isArmed = false
         return true
+    }
+
+    mutating func pageLoaded(madeProgress: Bool) {
+        guard madeProgress else { return }
+        isArmed = true
     }
 
     mutating func requestStarted() {

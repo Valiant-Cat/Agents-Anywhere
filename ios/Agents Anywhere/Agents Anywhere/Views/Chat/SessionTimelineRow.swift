@@ -89,6 +89,7 @@ struct SessionTimelineRow: View, Equatable {
 enum UserMessageDeliveryVisual: Equatable {
     case sent
     case sending
+    case accepted
     case uncertain
     case failed
 }
@@ -110,6 +111,7 @@ struct UserMessageBubble: View {
                 }
                 if !text.isEmpty {
                     ChatSelectableText(text: text).font(.body)
+                        .multilineTextAlignment(.leading)
                         .padding(.horizontal, 17).padding(.vertical, 12)
                         .background(colorScheme == .dark ? Color(white: 0.13) : Color(white: 0.94), in: .rect(cornerRadius: 24))
                 }
@@ -121,6 +123,11 @@ struct UserMessageBubble: View {
                 case .sending:
                     ProgressView().progressViewStyle(.circular).controlSize(.small)
                         .frame(width: 18, height: 44).offset(x: -26).accessibilityLabel(String(localized: "正在发送消息"))
+                case .accepted:
+                    Button(action: { onDeliveryIssue?() }) {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                            .frame(width: 24, height: 44)
+                    }.buttonStyle(.plain).offset(x: -30).accessibilityLabel(String(localized: "等待会话同步确认"))
                 case .uncertain:
                     Button(action: { onDeliveryIssue?() }) {
                         Image(systemName: "clock").foregroundStyle(.secondary).frame(width: 24, height: 44)
@@ -134,6 +141,7 @@ struct UserMessageBubble: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
@@ -149,9 +157,11 @@ struct PendingMessageRow: View {
             onAttachment: onAttachment, loadThumbnail: chat.thumbnail, delivery: deliveryVisual,
             onDeliveryIssue: deliveryIssue == nil ? nil : { confirmsDismiss = true })
         .confirmationDialog(deliveryIssue ?? "", isPresented: $confirmsDismiss, titleVisibility: .visible) {
-            Button(String(localized: "返回编辑")) {
-                if chat.session.isLocalCreation { chat.onEditCreation?(pending) }
-                else { _ = chat.session.restoreDraft(from: pending) }
+            if pending.delivery != .accepted {
+                Button(String(localized: "返回编辑")) {
+                    if chat.session.isLocalCreation { chat.onEditCreation?(pending) }
+                    else { _ = chat.session.restoreDraft(from: pending) }
+                }
             }
             Button(String(localized: "移除此发送记录")) {
                 if chat.session.isLocalCreation { chat.onDiscardCreation?() } else { onDismiss() }
@@ -162,13 +172,15 @@ struct PendingMessageRow: View {
     private var deliveryVisual: UserMessageDeliveryVisual {
         switch pending.delivery {
         case .sending: .sending
-        case .accepted, .confirmed, .queued: .sent
+        case .accepted: .accepted
+        case .confirmed, .queued: .sent
         case .uncertain: .uncertain
         case .rejected: .failed
         }
     }
     private var deliveryIssue: String? {
         switch pending.delivery {
+        case .accepted: String(localized: "消息已提交，但会话记录还没有同步确认。若其他端始终没有这条消息，可以移除这条本地记录。")
         case .uncertain: String(localized: "发送结果尚未确认，草稿已保留。请先检查会话是否已收到消息；移除记录后再次发送可能产生重复消息。")
         case let .rejected(error): error.message
         default: nil

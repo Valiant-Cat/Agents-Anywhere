@@ -52,8 +52,9 @@ private struct ChatMessageImage: View {
         } label: {
             Group {
                 if let image, image.size.width > 0, image.size.height > 0 {
+                    let fitted = ChatImageDisplay.fittedSize(for: image.size)
                     Image(uiImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: 320, maxHeight: 280)
+                        .frame(maxWidth: fitted.width, maxHeight: fitted.height, alignment: .trailing)
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16).fill(.quaternary.opacity(0.6))
@@ -63,7 +64,8 @@ private struct ChatMessageImage: View {
                             ProgressView().progressViewStyle(.circular)
                         }
                     }
-                    .aspectRatio(4.0 / 3.0, contentMode: .fit).frame(maxWidth: 320)
+                    .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                    .frame(maxWidth: ChatImageDisplay.maximumWidth, alignment: .trailing)
                 }
             }
             .clipShape(.rect(cornerRadius: 16))

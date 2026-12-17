@@ -202,6 +202,7 @@ struct ChatTimelineView: View {
             }
             .task(id: olderLoadRequest) {
                 guard let request = olderLoadRequest else { return }
+                let previousBoundary = model.session.timeline.first?.orderSeq
                 let loaded = await model.session.loadOlder()
                 guard !Task.isCancelled, historyPosition?.id == request else { return }
                 guard model.session.isValid, loaded else {
@@ -209,7 +210,12 @@ struct ChatTimelineView: View {
                     olderLoadRequest = nil
                     return
                 }
+                let currentBoundary = model.session.timeline.first?.orderSeq
+                let madeProgress = previousBoundary.flatMap { previous in
+                    currentBoundary.map { $0 < previous }
+                } ?? false
                 historyPosition?.receivedPage(firstRowID: model.session.timeline.first { $0.value.isVisibleInChat }?.id)
+                olderPrefetch.pageLoaded(madeProgress: madeProgress)
             }
             .task(id: HistorySettlement(id: historyPosition?.id, ready: historyPosition?.isReadyToFinish == true,
                 offset: historyPosition?.restoredOffset)) {
@@ -222,6 +228,10 @@ struct ChatTimelineView: View {
                     position.isPositionedByUser = true
                 }
                 historyPosition = nil; olderLoadRequest = nil
+                // Match Desktop's short-page fill: after the prepend has
+                // settled, ask for another page only if the reader is still
+                // within the trigger distance and the last page progressed.
+                prefetchOlderIfNeeded(viewport)
             }
             .task(id: latestLoadRequest) {
                 guard let generation = latestLoadRequest else { return }

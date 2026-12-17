@@ -51,13 +51,16 @@ final class V2PendingMessage: Identifiable {
     private(set) var attachmentIDs: [V2AttachmentID]
     let localAttachmentIDs: [String]
     private(set) var attachments: [ChatAttachment]
+    let restoredFromArchive: Bool
     private(set) var delivery: Delivery = .sending
     var didRestoreDraft = false
 
-    init(id: String, content: String, attachmentIDs: [V2AttachmentID], localAttachmentIDs: [String] = [], attachments: [ChatAttachment] = []) {
+    init(id: String, content: String, attachmentIDs: [V2AttachmentID], localAttachmentIDs: [String] = [],
+         attachments: [ChatAttachment] = [], restoredFromArchive: Bool = false) {
         self.id = id; self.content = content; self.attachmentIDs = attachmentIDs
         self.localAttachmentIDs = localAttachmentIDs
         self.attachments = attachments
+        self.restoredFromArchive = restoredFromArchive
     }
 
     func bindUpload(_ file: V2AttachmentReference, localID: String) {
@@ -361,11 +364,32 @@ final class V2SessionModel: Identifiable {
         draftAttachmentIDs = archive.draftAttachments.compactMap { $0.uploaded?.fileId }
         pendingMessages = archive.pending.map { value in
             let pending = V2PendingMessage(id: value.id, content: value.content, attachmentIDs: value.attachmentIDs,
-                localAttachmentIDs: value.attachments.map(\.id), attachments: value.attachments)
+                localAttachmentIDs: value.attachments.map(\.id), attachments: value.attachments,
+                restoredFromArchive: true)
             let failure = V2ClientFailure(kind: .unavailable, message: value.error ?? String(localized: "上次发送的结果尚未确认，正在同步记录。请确认后再重试。"))
             pending.update(value.accepted == true ? .accepted : value.rejected ? .rejected(failure) : .uncertain(failure))
             attachmentPreviews.remember(value.attachments, clientID: value.id)
             return pending
+        }
+    }
+
+    /// A restored local bubble is only a placeholder. Once an authoritative
+    /// server snapshot or recovery has settled, keep it only if the server
+    /// timeline contains its matching echo. A missing accepted/uncertain
+    /// placeholder was the source of messages that existed only on one iPhone.
+    func reconcileRestoredPendingMessages(against items: [V2TimelineItem]) {
+        guard isValid, pendingMessages.contains(where: \.restoredFromArchive) else { return }
+        for item in items { confirmEcho(item) }
+        let echoed = Set(items.compactMap { item -> String? in
+            guard item.type == .message, item.role == .user else { return nil }
+            return item.source["clientMessageId"]?.stringValue
+        })
+        pendingMessages.removeAll { pending in
+            guard pending.restoredFromArchive, !echoed.contains(pending.id) else { return false }
+            switch pending.delivery {
+            case .accepted, .uncertain: return true
+            default: return false
+            }
         }
     }
 

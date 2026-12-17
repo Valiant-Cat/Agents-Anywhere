@@ -76,7 +76,7 @@ struct SessionChatView: View, Equatable {
                                     }
                                 }
                         } else {
-                            SessionChatOpeningView(error: model.openingError) {
+                            SessionChatOpeningView(error: model.openingError, controls: controls) {
                                 Task { await model.prepareOpening() }
                             }
                         }

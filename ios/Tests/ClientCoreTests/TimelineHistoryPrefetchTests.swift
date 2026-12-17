@@ -16,15 +16,34 @@ import Testing
         #expect(overscrolled.distanceFromTop == 0)
     }
 
-    @Test func prefetchDistanceStaysBetweenAUsefulPortionAndACap() {
-        #expect(TimelineHistoryPrefetch.distance(for: viewport(distanceFromTop: 0, visibleHeight: 300)) == 360)
-        #expect(TimelineHistoryPrefetch.distance(for: viewport(distanceFromTop: 0, visibleHeight: 800)) == 600)
-        #expect(TimelineHistoryPrefetch.distance(for: viewport(distanceFromTop: 0, visibleHeight: 1400)) == 720)
+    @Test func prefetchMatchesDesktopAndTriggersOnlyNearTheTop() {
+        var prefetch = TimelineHistoryPrefetch()
+        #expect(!prefetch.shouldBegin(in: viewport(distanceFromTop: 97), canLoad: true))
+        #expect(prefetch.shouldBegin(in: viewport(distanceFromTop: 96), canLoad: true))
+    }
+
+    @Test func shortFirstPageKeepsAskingForPagesAfterProgress() {
+        let short = TimelineViewport(contentHeight: 420, containerHeight: 800,
+            topInset: 0, bottomInset: 0, offsetY: 0)
+        #expect(TimelineHistoryPrefetch.needsOlderPage(in: short))
+        let scrollable = TimelineViewport(contentHeight: 900, containerHeight: 800,
+            topInset: 0, bottomInset: 0, offsetY: 0)
+        #expect(!TimelineHistoryPrefetch.needsOlderPage(in: scrollable))
+        #expect(!TimelineHistoryPrefetch.needsOlderPage(in: TimelineViewport()))
+
+        var prefetch = TimelineHistoryPrefetch()
+        #expect(prefetch.shouldBegin(in: short, canLoad: true))
+        // The request consumes the arm. Success re-arms only after real progress.
+        #expect(!prefetch.shouldBegin(in: short, canLoad: true))
+        prefetch.pageLoaded(madeProgress: false)
+        #expect(!prefetch.shouldBegin(in: short, canLoad: true))
+        prefetch.pageLoaded(madeProgress: true)
+        #expect(prefetch.shouldBegin(in: short, canLoad: true))
     }
 
     @Test func oneApproachLoadsOnlyOnePageUntilTheReaderMovesAwayOrRetries() {
         var prefetch = TimelineHistoryPrefetch()
-        let nearTop = viewport(distanceFromTop: 120)
+        let nearTop = viewport(distanceFromTop: 80)
         // Unavailable requests cannot consume the approach.
         let unavailable = prefetch.shouldBegin(in: nearTop, canLoad: false)
         let firstApproach = prefetch.shouldBegin(in: nearTop, canLoad: true)
@@ -35,13 +54,15 @@ import Testing
         let awayFromTop = viewport(distanceFromTop: 800)
         let movedAway = prefetch.shouldBegin(in: awayFromTop, canLoad: true)
         let secondApproach = prefetch.shouldBegin(in: nearTop, canLoad: true)
-        #expect(!movedAway && secondApproach)
+        let repeatedSecondApproach = prefetch.shouldBegin(
+            in: viewport(distanceFromTop: 96), canLoad: true)
+        #expect(!movedAway && secondApproach && !repeatedSecondApproach)
     }
 
     @Test func failedOrManualRequestsDoNotRetryWhileStillNearTheTop() {
         for manual in [false, true] {
             var prefetch = TimelineHistoryPrefetch()
-            let nearTop = viewport(distanceFromTop: 120)
+            let nearTop = viewport(distanceFromTop: 80)
             if manual {
                 prefetch.requestStarted()
             } else {
@@ -53,12 +74,13 @@ import Testing
             #expect(!retriesAtTop)
             // Moving only within the hysteresis margin does not arm a retry loop.
             let retriesInsideMargin = prefetch.shouldBegin(
-                in: viewport(distanceFromTop: 680), canLoad: true)
+                in: viewport(distanceFromTop: 150), canLoad: true)
             #expect(!retriesInsideMargin)
             // Deliberately moving away and approaching again allows one retry.
             let rearmed = prefetch.shouldBegin(
                 in: viewport(distanceFromTop: 800), canLoad: true)
-            let retriesAfterReturn = prefetch.shouldBegin(in: nearTop, canLoad: true)
+            let retriesAfterReturn = prefetch.shouldBegin(
+                in: viewport(distanceFromTop: 96), canLoad: true)
             #expect(!rearmed && retriesAfterReturn)
         }
     }

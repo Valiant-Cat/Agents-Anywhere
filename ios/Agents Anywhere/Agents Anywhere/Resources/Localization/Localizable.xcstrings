@@ -19926,6 +19926,23 @@
         }
       }
     },
+    "消息已提交，但会话记录还没有同步确认。若其他端始终没有这条消息，可以移除这条本地记录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server accepted this message, but it has not appeared in the conversation yet. If other devices never show it, you can remove this local record."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息已提交，但会话记录还没有同步确认。若其他端始终没有这条消息，可以移除这条本地记录。"
+          }
+        }
+      }
+    },
     "添加": {
       "extractionState": "manual",
       "localizations": {
@@ -20405,6 +20422,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待设备上线..."
+          }
+        }
+      }
+    },
+    "等待会话同步确认": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for conversation sync confirmation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待会话同步确认"
           }
         }
       }
