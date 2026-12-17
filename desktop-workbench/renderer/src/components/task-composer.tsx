@@ -1201,9 +1201,9 @@ export function TaskComposer() {
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" className="min-w-0 shrink max-w-80 gap-1.5 text-muted-foreground" title={modelLabel}>
-                            {reasoningOptions.length > 0 ? <span className="shrink-0 text-foreground">{effortLabel}</span> : null}
-                            {reasoningOptions.length > 0 ? <span className="shrink-0 text-muted-foreground/50">·</span> : null}
                             <span className="min-w-0 truncate text-foreground">{modelLabel}</span>
+                            {reasoningOptions.length > 0 ? <span className="shrink-0 text-muted-foreground/50">·</span> : null}
+                            {reasoningOptions.length > 0 ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
                             <ChevronDown className="size-3.5 shrink-0 opacity-50" />
                           </Button>
                         </DropdownMenuTrigger>

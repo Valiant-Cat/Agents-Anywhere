@@ -923,9 +923,9 @@ export function SessionComposer({
                         className="h-8 min-w-0 max-w-80 shrink gap-1.5 rounded-xl px-2.5 text-muted-foreground"
                         disabled={modelSelectorDisabled}
                       >
-                        {effortItems.length > 0 ? <span className="shrink-0 text-foreground">{effortLabel}</span> : null}
-                        {effortItems.length > 0 ? <span className="shrink-0 text-muted-foreground/50">·</span> : null}
                         <span className="min-w-0 truncate text-foreground">{modelLabel}</span>
+                        {effortItems.length > 0 ? <span className="shrink-0 text-muted-foreground/50">·</span> : null}
+                        {effortItems.length > 0 ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
                         {modelPending ? <Badge variant="secondary">{tNew("nextTurn")}</Badge> : null}
                         <ChevronDown className="size-3.5 shrink-0 opacity-60" />
                       </Button>
