@@ -6,6 +6,7 @@ import {
   inlineCodeFilePath,
   isExternalMarkdownHref,
   markdownUrlTransform,
+  sessionFileImagePath,
   sessionFileLinkPath,
 } from "../src/lib/session-file-link.ts"
 
@@ -67,6 +68,20 @@ test("sessionFileLinkPath returns null for non-file destinations", () => {
   assert.equal(sessionFileLinkPath("//cdn.example/x.js"), null)
   assert.equal(sessionFileLinkPath("#top"), null)
   assert.equal(sessionFileLinkPath(""), null)
+})
+
+test("sessionFileImagePath only routes readable session paths through the Connector", () => {
+  assert.equal(sessionFileImagePath("/Users/liam/Downloads/a.png", false), null)
+  assert.equal(sessionFileImagePath("/Users/liam/Downloads/a.png", true), "/Users/liam/Downloads/a.png")
+  assert.equal(sessionFileImagePath("file:///tmp/a%20b.png", true), "/tmp/a b.png")
+  assert.equal(sessionFileImagePath("images/a.png", true), "images/a.png")
+  assert.equal(sessionFileImagePath("C:\\Users\\liam\\a.png", true), "C:\\Users\\liam\\a.png")
+  assert.equal(sessionFileImagePath("https://example.com/a.png", true), null)
+  assert.equal(sessionFileImagePath("//cdn.example/a.png", true), null)
+  assert.equal(sessionFileImagePath("/api/v2/files/a.png", true), null)
+  assert.equal(sessionFileImagePath("/download/a.png", true), null)
+  assert.equal(sessionFileImagePath("/_next/static/a.png", true), null)
+  assert.equal(sessionFileImagePath("/images/a.png", true), null)
 })
 
 test("decodePercentEscapes round-trips UTF-8 and keeps invalid escapes raw", () => {

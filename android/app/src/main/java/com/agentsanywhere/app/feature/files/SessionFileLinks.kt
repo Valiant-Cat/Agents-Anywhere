@@ -10,6 +10,7 @@ private val PercentEscapeRegex = Regex("%[0-9A-Fa-f]{2}")
 private val LineAnchorRegex = Regex("#L\\d+(?:C\\d+)?(?:-L?\\d+(?:C\\d+)?)?$")
 private val LineSuffixRegex = Regex(":\\d+(?:-\\d+)?(?::\\d+)?$")
 private val PathRootRegex = Regex("^(?:/|~[/\\\\]|\\.{1,2}[/\\\\]|[A-Za-z]:[/\\\\]|\\\\\\\\)")
+private val ServerAssetPathRegex = Regex("^/(?:api|download|_next|images)/")
 private val ShellSyntaxRegex = Regex("[|&;<>`*?\"]|\\$\\(|(?:^|\\s)-{1,2}[A-Za-z]")
 private val ExtensionRegex = Regex("^[a-z0-9]+$")
 
@@ -58,6 +59,17 @@ fun sessionFileLinkPath(destination: String): String? {
     value = value.replace(LineAnchorRegex, "")
     value = decodePercentEscapes(value) ?: value
     return cleanFilePath(value)
+}
+
+/**
+ * Resolves a Markdown image destination to a work-device path only when it can
+ * be read through the current session's Connector. Remote URLs and server
+ * assets stay on their existing image-loading path.
+ */
+fun sessionFileImagePath(destination: String): String? {
+    val value = destination.trim()
+    if (ServerAssetPathRegex.containsMatchIn(value)) return null
+    return sessionFileLinkPath(value)
 }
 
 /**

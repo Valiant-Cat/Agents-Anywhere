@@ -7,7 +7,7 @@ import remarkMath from "remark-math"
 import { MermaidPreview } from "@/components/mermaid-preview"
 import rehypeKatex from "rehype-katex"
 import { remarkStandaloneDisplayMath } from "@/lib/markdown-math"
-import { ExternalLink, GitBranch, Maximize2 } from "lucide-react"
+import { ExternalLink, GitBranch, ImageOff, Maximize2 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
@@ -19,7 +19,14 @@ import {
 import { cn } from "@/lib/utils"
 import { SourceCodeBlock, SourceCodeContent } from "@/components/source-code-block"
 import { openNativeFilePreviewWindow } from "@/lib/file-preview-window"
-import { inlineCodeFilePath, isExternalMarkdownHref, markdownUrlTransform, sessionFileLinkPath } from "@/lib/session-file-link"
+import { dashboardApi } from "@/features/dashboard/api"
+import {
+  inlineCodeFilePath,
+  isExternalMarkdownHref,
+  markdownUrlTransform,
+  sessionFileImagePath,
+  sessionFileLinkPath,
+} from "@/lib/session-file-link"
 import type { SessionView } from "@/features/dashboard/types"
 import { useTranslations } from "next-intl"
 
@@ -36,6 +43,179 @@ export const MarkdownText = React.memo(function MarkdownText({
 }) {
   return <MarkdownBody text={text} token={token} session={session} inverted={inverted} />
 })
+
+type MarkdownImageContextValue = {
+  token?: string
+  connectorId?: string
+  root?: string
+}
+
+const MarkdownImageContext = React.createContext<MarkdownImageContextValue>({})
+const MARKDOWN_IMAGE_CLASS =
+  "my-2 block h-auto max-h-[min(60vh,420px)] max-w-full rounded-lg object-contain"
+
+const MarkdownImage: Components["img"] = ({ src, alt, title }) => {
+  const value = typeof src === "string" ? src.trim() : ""
+  const { token, connectorId, root } = React.useContext(MarkdownImageContext)
+  const sessionPath =
+    token && connectorId ? sessionFileImagePath(value, true) : null
+
+  if (!value) return null
+  if (!sessionPath || !token || !connectorId) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={value}
+        alt={alt ?? ""}
+        title={title ?? undefined}
+        loading="lazy"
+        decoding="async"
+        className={MARKDOWN_IMAGE_CLASS}
+      />
+    )
+  }
+
+  return (
+    <SessionFileMarkdownImage
+      token={token}
+      connectorId={connectorId}
+      root={root || "."}
+      path={sessionPath}
+      alt={alt ?? ""}
+      title={title ?? undefined}
+    />
+  )
+}
+
+function SessionFileMarkdownImage({
+  token,
+  connectorId,
+  root,
+  path,
+  alt,
+  title,
+}: {
+  token: string
+  connectorId: string
+  root: string
+  path: string
+  alt: string
+  title?: string
+}) {
+  const fallbackName = fileNameFromPath(path)
+  const [state, setState] = React.useState<
+    | { status: "loading" }
+    | { status: "ready"; src: string }
+    | { status: "error" }
+  >({ status: "loading" })
+
+  React.useEffect(() => {
+    let cancelled = false
+    let objectUrl: string | null = null
+    setState({ status: "loading" })
+
+    async function load() {
+      try {
+        const response = await dashboardApi.connectorFsRead(
+          token,
+          connectorId,
+          root,
+          path,
+        )
+        const file = response.result
+        const blob = await dashboardApi.downloadBlob(token, file.downloadUrl)
+        if (cancelled) return
+        const mediaType = markdownImageMediaType(
+          file.mediaType,
+          file.name || fallbackName,
+          blob.type,
+        )
+        const typedBlob = blob.type === mediaType
+          ? blob
+          : new Blob([blob], { type: mediaType })
+        objectUrl = URL.createObjectURL(typedBlob)
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl)
+          objectUrl = null
+          return
+        }
+        setState({ status: "ready", src: objectUrl })
+      } catch {
+        if (!cancelled) setState({ status: "error" })
+      }
+    }
+
+    void load()
+    return () => {
+      cancelled = true
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+        objectUrl = null
+      }
+    }
+  }, [connectorId, fallbackName, path, root, token])
+
+  if (state.status === "loading") {
+    return (
+      <span
+        role="status"
+        aria-label={alt || fallbackName}
+        className="aa-attachment-shimmer my-2 block h-32 w-[min(320px,75vw)] rounded-lg bg-muted/40"
+      />
+    )
+  }
+
+  if (state.status === "error") {
+    return (
+      <span
+        role="img"
+        aria-label={alt || fallbackName}
+        title={alt || undefined}
+        className="my-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-xs text-muted-foreground"
+      >
+        <ImageOff className="size-4 shrink-0" />
+        <span className="min-w-0 truncate">{alt || fallbackName}</span>
+      </span>
+    )
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={state.src}
+      alt={alt}
+      title={title}
+      decoding="async"
+      className={MARKDOWN_IMAGE_CLASS}
+      onError={() => setState({ status: "error" })}
+    />
+  )
+}
+
+function markdownImageMediaType(
+  mediaType: string | undefined,
+  name: string,
+  blobType: string,
+) {
+  const usable = (value: string | undefined) => {
+    const type = value?.trim()
+    return type && type !== "application/octet-stream" && !type.endsWith("/*")
+      ? type
+      : ""
+  }
+  const explicit = usable(mediaType) || usable(blobType)
+  if (explicit) return explicit
+
+  const lower = name.toLowerCase()
+  if (/\.(png|apng)$/.test(lower)) return "image/png"
+  if (/\.jpe?g$/.test(lower)) return "image/jpeg"
+  if (/\.gif$/.test(lower)) return "image/gif"
+  if (/\.webp$/.test(lower)) return "image/webp"
+  if (/\.avif$/.test(lower)) return "image/avif"
+  if (/\.svg$/.test(lower)) return "image/svg+xml"
+  if (/\.bmp$/.test(lower)) return "image/bmp"
+  return mediaType || blobType || "application/octet-stream"
+}
 
 // Keep the component identity stable while streamed message text changes.
 const MarkdownPre: Components["pre"] = ({ node, children, ...props }) => {
@@ -110,21 +290,31 @@ function MarkdownBody({
   inverted?: boolean
 }) {
   const openFilePreview = useSessionFilePreviewOpener()
+  const imageContext = React.useMemo<MarkdownImageContextValue>(
+    () => ({
+      token,
+      connectorId: session?.connectorId,
+      root: session?.cwd || ".",
+    }),
+    [session?.connectorId, session?.cwd, token],
+  )
 
   return (
-    <div
-      className={cn(
-        "markdown-body min-w-0 space-y-3 text-sm leading-relaxed [&_a]:underline [&_blockquote]:border-l [&_blockquote]:pl-3 [&_code]:text-[1em] [&_li]:ml-5 [&_ol]:list-decimal [&_pre]:m-0 [&_ul]:list-disc",
-        inverted
-          ? "[&_pre]:border-primary-foreground/15"
-          : "[&_pre]:border-border",
-      )}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, remarkStandaloneDisplayMath, remarkGitDirectiveBadges]}
-        rehypePlugins={[rehypeKatex]}
-        urlTransform={markdownUrlTransform}
-        components={{
+    <MarkdownImageContext.Provider value={imageContext}>
+      <div
+        className={cn(
+          "markdown-body min-w-0 space-y-3 text-sm leading-relaxed [&_a]:underline [&_blockquote]:border-l [&_blockquote]:pl-3 [&_code]:text-[1em] [&_li]:ml-5 [&_ol]:list-decimal [&_pre]:m-0 [&_ul]:list-disc",
+          inverted
+            ? "[&_pre]:border-primary-foreground/15"
+            : "[&_pre]:border-border",
+        )}
+      >
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMath, remarkStandaloneDisplayMath, remarkGitDirectiveBadges]}
+          rehypePlugins={[rehypeKatex]}
+          urlTransform={markdownUrlTransform}
+          components={{
+            img: MarkdownImage,
           pre: MarkdownPre,
           code({ className, children, node: _node, ...props }) {
             const previewPath = typeof children === "string" ? inlineCodeFilePath(children) : null
@@ -244,11 +434,12 @@ function MarkdownBody({
             }
             return <span {...props}>{children}</span>
           },
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+          }}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    </MarkdownImageContext.Provider>
   )
 }
 

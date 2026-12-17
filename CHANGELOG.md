@@ -4,6 +4,14 @@
 
 ## 未发布
 
+### Web 与 Desktop 界面
+
+- 修复会话中引用工作设备本机路径的 Markdown 图片在 Web 和桌面端无法显示的问题，现在会通过当前会话的 Connector 读取并展示。
+
+### Android
+
+- 修复会话中引用工作设备本机图片时无法显示的问题，现在会像 iOS 一样通过当前会话的 Connector 读取并展示。
+
 ### Android 与 iOS
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。

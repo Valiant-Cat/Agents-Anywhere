@@ -13,9 +13,33 @@ import * as sessionFileLink from "../src/lib/session-file-link.ts"
 
 const require = createRequire(import.meta.url)
 const passthrough = ({ children }) => React.createElement("div", null, children)
+const dashboardCalls = { read: [], download: [] }
+const dashboardApiStub = {
+  async connectorFsRead(...args) {
+    dashboardCalls.read.push(args)
+    return {
+      ok: true,
+      result: {
+        path: args[3],
+        name: "desktop.png",
+        size: 3,
+        sha256: "sha",
+        mediaType: "image/png",
+        transferId: "transfer-1",
+        token: "transfer-token",
+        downloadUrl: "/api/v2/connectors/connector-1/fs/transfers/transfer-1?token=transfer-token",
+      },
+    }
+  },
+  async downloadBlob(...args) {
+    dashboardCalls.download.push(args)
+    return new Blob([new Uint8Array([1, 2, 3])], { type: "application/octet-stream" })
+  },
+}
 const stubs = {
   "@/components/mermaid-preview": { MermaidPreview: ({ code, children }) => React.createElement("div", { "data-mermaid-source": code }, children) },
   "@/lib/markdown-math": { remarkStandaloneDisplayMath },
+  "@/features/dashboard/api": { dashboardApi: dashboardApiStub },
   "@/lib/clipboard": { copyText() {} },
   "@/lib/utils": { cn: (...args) => args.filter(Boolean).join(" ") },
   "@/components/source-code-block": {
@@ -43,9 +67,16 @@ const context = vm.createContext({ exports: {}, require: name => stubs[name] ?? 
 // streaming/click tests) so browser-only APIs work when handlers run.
 Object.defineProperty(context, "document", { get: () => globalThis.document })
 Object.defineProperty(context, "window", { get: () => globalThis.window })
+Object.defineProperty(context, "Blob", { value: globalThis.Blob })
+Object.defineProperty(context, "URL", {
+  value: {
+    createObjectURL: () => "blob:markdown-image",
+    revokeObjectURL() {},
+  },
+})
 vm.runInContext(source, context)
-function render(text) {
-  return new JSDOM(renderToStaticMarkup(React.createElement(context.exports.MarkdownText, { text }))).window.document
+function render(text, props = {}) {
+  return new JSDOM(renderToStaticMarkup(React.createElement(context.exports.MarkdownText, { text, ...props }))).window.document
 }
 
 test("renders Fourier equations as display math, including same-line dollar delimiters", () => {
@@ -82,6 +113,62 @@ test("GFM tables and normal highlighted code blocks remain available", () => {
   const doc = render('| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst n = 1\n```')
   assert.equal(doc.querySelectorAll("td").length, 2)
   assert.match(doc.querySelector("pre").textContent, /const n = 1/)
+})
+
+test("not-yet-loaded session images render a placeholder instead of a broken file URL", () => {
+  const doc = render("![桌面截图](/Users/liam/Downloads/desktop.png)", {
+    token: "session-token",
+    session: { connectorId: "connector-1", cwd: "/Users/liam/Downloads" },
+  })
+  assert.equal(doc.querySelector('img[src="/Users/liam/Downloads/desktop.png"]'), null)
+  assert.equal(doc.querySelector('[role="status"][aria-label="桌面截图"]')?.tagName, "SPAN")
+})
+
+test("remote and server images keep normal Markdown image rendering", () => {
+  const doc = render(
+    "![远程](https://example.com/a.png)\n\n![服务端](/api/v2/files/a.png)",
+  )
+  assert.ok(doc.querySelector('img[src="https://example.com/a.png"]'))
+  assert.ok(doc.querySelector('img[src="/api/v2/files/a.png"]'))
+})
+
+test("local Markdown images use the session Connector instead of a filesystem URL", async () => {
+  const { window } = new JSDOM('<div id="root"></div>')
+  const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = window
+  globalThis.document = window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  dashboardCalls.read.length = 0
+  dashboardCalls.download.length = 0
+  const root = createRoot(window.document.getElementById("root"))
+  const session = { connectorId: "connector-1", cwd: "/Users/liam/Downloads" }
+  try {
+    await act(async () => {
+      root.render(React.createElement(context.exports.MarkdownText, {
+        text: "![桌面截图](/Users/liam/Downloads/desktop.png)",
+        token: "session-token",
+        session,
+      }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    assert.deepEqual(dashboardCalls.read, [[
+      "session-token",
+      "connector-1",
+      "/Users/liam/Downloads",
+      "/Users/liam/Downloads/desktop.png",
+    ]])
+    assert.equal(dashboardCalls.download.length, 1)
+    assert.equal(dashboardCalls.download[0][1], "/api/v2/connectors/connector-1/fs/transfers/transfer-1?token=transfer-token")
+    const image = window.document.querySelector('#root img[src="blob:markdown-image"]')
+    assert.ok(image, "Connector-loaded image should render")
+    assert.equal(image.getAttribute("alt"), "桌面截图")
+  } finally {
+    await act(() => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    window.close()
+  }
 })
 
 test("in-page anchors stay in-page (no target=_blank)", () => {

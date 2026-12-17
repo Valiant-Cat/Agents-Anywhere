@@ -88,7 +88,6 @@ import com.agentsanywhere.app.feature.files.FilesController
 import com.agentsanywhere.app.feature.files.MAX_INLINE_WORKSPACE_IMAGE_BYTES
 import com.agentsanywhere.app.feature.files.opensInFilePreview
 import com.agentsanywhere.app.feature.files.remoteFileRequest
-import com.agentsanywhere.app.feature.files.resolvePathInWorkspace
 import com.agentsanywhere.app.feature.files.sessionFileLinkPath
 import com.agentsanywhere.app.feature.files.windowsDriveRoot
 import com.agentsanywhere.app.feature.realtime.SessionRealtimeController
@@ -2094,17 +2093,16 @@ private fun SessionDetailVisit(
                                 loadWorkspaceImage = { path, cacheOnly ->
                                     val session = state.session
                                     val root = session?.cwd.orEmpty()
-                                    val resolvedPath = root.takeIf { it.isNotBlank() }
-                                        ?.let { resolvePathInWorkspace(it, path) }
-                                    if (session == null || resolvedPath == null) {
-                                        Result.failure(IllegalStateException("Image path is outside the workspace."))
+                                    val normalizedPath = sessionFileLinkPath(path) ?: path.trim()
+                                    if (session == null || normalizedPath.isBlank()) {
+                                        Result.failure(IllegalStateException("Image path is unavailable."))
                                     } else if (cacheOnly) {
-                                        Result.success(filesController.cachedWorkspaceFile(session.connectorId, root, resolvedPath))
+                                        Result.success(filesController.cachedWorkspaceFile(session.connectorId, root, normalizedPath))
                                     } else {
                                         filesController.downloadWorkspaceFile(
                                             connectorId = session.connectorId,
                                             workspaceRoot = root,
-                                            path = resolvedPath,
+                                            path = normalizedPath,
                                             cacheDir = context.cacheDir,
                                             preferCache = true,
                                             maxBytes = MAX_INLINE_WORKSPACE_IMAGE_BYTES,

@@ -65,6 +65,22 @@ class SessionFileLinksTest {
     }
 
     @Test
+    fun markdownImagesRouteDeviceFilesButLeaveRemoteAssetsAlone() {
+        assertEquals("/Users/me/Downloads/desktop.png", sessionFileImagePath("/Users/me/Downloads/desktop.png"))
+        assertEquals("/Users/me/My Docs/desktop.png", sessionFileImagePath("file:///Users/me/My%20Docs/desktop.png"))
+        assertEquals("images/shot.png", sessionFileImagePath("images/shot.png"))
+        assertEquals("~/Desktop/shot.png", sessionFileImagePath("~/Desktop/shot.png"))
+        assertEquals("C:\\Users\\me\\shot.png", sessionFileImagePath("C:\\Users\\me\\shot.png"))
+        assertNull(sessionFileImagePath("https://example.com/a.png"))
+        assertNull(sessionFileImagePath("http://example.com/a.png"))
+        assertNull(sessionFileImagePath("data:image/png;base64,AAAA"))
+        assertNull(sessionFileImagePath("//cdn.example.com/a.png"))
+        assertNull(sessionFileImagePath("/api/v2/files/a.png"))
+        assertNull(sessionFileImagePath("/download/a.png"))
+        assertNull(sessionFileImagePath("/_next/static/a.png"))
+    }
+
+    @Test
     fun inlineCodeKeepsExistingPathDetection() {
         assertEquals("src/app.ts", inlineCodeFilePath("src/app.ts:42"))
         assertEquals("/abs/out/report.pdf", inlineCodeFilePath("/abs/out/report.pdf"))

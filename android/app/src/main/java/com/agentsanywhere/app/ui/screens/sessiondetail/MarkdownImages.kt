@@ -1,5 +1,6 @@
 package com.agentsanywhere.app.ui.screens.sessiondetail
 
+import android.net.Uri
 import android.text.Html
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,9 +37,11 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import com.agentsanywhere.app.R
+import com.agentsanywhere.app.feature.files.sessionFileImagePath
 import com.agentsanywhere.app.ui.designsystem.LocalAAColors
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
+import java.io.File
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.node.Emphasis
@@ -46,6 +51,14 @@ import org.commonmark.node.Link
 import org.commonmark.node.Node
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
+
+internal typealias WorkspaceImageLoader = suspend (path: String, cacheOnly: Boolean) -> Result<File?>
+
+internal val UnavailableWorkspaceImageLoader: WorkspaceImageLoader = { _, _ ->
+    Result.failure(IllegalStateException("Workspace image loading is unavailable."))
+}
+
+internal val LocalWorkspaceImageLoader = compositionLocalOf<WorkspaceImageLoader?> { null }
 
 internal sealed interface MarkdownImagePart {
     data class Words(val nodes: List<Node>) : MarkdownImagePart
@@ -136,43 +149,105 @@ private fun Node.childrenForImages(): List<Node> = buildList {
 internal fun MarkdownImage(source: String, description: String) {
     val colors = LocalAAColors.current
     val name = description.ifBlank { stringResource(R.string.session_markdown_image) }
-    // Local file paths belong to the Connector machine, not this phone. Don't read phone files.
-    val supported = source.startsWith("https://", true) || source.startsWith("http://", true) ||
-        source.startsWith("data:image/", true)
+    val remoteSource = remember(source) { remoteMarkdownImageSource(source) }
+    val localPath = remember(source) { sessionFileImagePath(source) }
+    val loader = LocalWorkspaceImageLoader.current
+    val canLoadLocal = localPath != null && loader != null
+    var localFile by remember(source) { mutableStateOf<File?>(null) }
+    var localLoading by remember(source) { mutableStateOf(canLoadLocal) }
     var preview by remember(source) { mutableStateOf(false) }
     var retry by remember(source) { mutableIntStateOf(0) }
-    key(source, retry) {
+
+    LaunchedEffect(localPath, canLoadLocal, retry) {
+        val path = localPath ?: return@LaunchedEffect
+        val load = loader ?: return@LaunchedEffect
+        localFile = null
+        localLoading = true
+        val file = load(path, false).getOrNull()
+        localFile = file
+        localLoading = false
+    }
+
+    val localModel = localFile?.let(Uri::fromFile)
+    val imageModel: Any? = remoteSource ?: localModel
+    val canRetry = remoteSource != null || canLoadLocal
+    val retryImage: () -> Unit = {
+        localFile = null
+        if (canLoadLocal) localLoading = true
+        retry += 1
+    }
+
+    if (imageModel != null) key(source, retry) {
         SubcomposeAsyncImage(
-            model = source.takeIf { supported },
+            model = imageModel,
             contentDescription = name,
             modifier = Modifier.fillMaxWidth().aspectRatio(1.6f),
             contentScale = ContentScale.Fit,
             loading = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() } },
             error = {
-                Column(
-                    Modifier.fillMaxSize().background(colors.subtle),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(name, color = colors.ink)
-                    Text(stringResource(R.string.session_markdown_image_failed), color = colors.inkSoft)
-                    if (supported) TextButton(onClick = { retry++ }) { Text(text = stringResource(R.string.common_retry)) }
-                }
+                MarkdownImageMessage(
+                    name = name,
+                    message = stringResource(R.string.session_markdown_image_failed),
+                    onRetry = retryImage.takeIf { canRetry },
+                )
             },
             success = { SubcomposeAsyncImageContent(Modifier.fillMaxSize().clickable { preview = true }) },
         )
+    } else if (localLoading) {
+        MarkdownImageMessage(name = name, loading = true)
+    } else {
+        MarkdownImageMessage(
+            name = name,
+            message = stringResource(R.string.session_markdown_image_failed),
+            onRetry = retryImage.takeIf { canLoadLocal },
+        )
     }
-    if (preview) Dialog(
+
+    if (preview && imageModel != null) Dialog(
         onDismissRequest = { preview = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
             ZoomableAsyncImage(
-                model = source, contentDescription = name,
+                model = imageModel, contentDescription = name,
                 modifier = Modifier.fillMaxSize().padding(vertical = 56.dp), contentScale = ContentScale.Fit,
             )
             IconButton(onClick = { preview = false }, modifier = Modifier.align(Alignment.TopEnd)) {
                 Icon(Lucide.X, stringResource(R.string.common_close), tint = Color.White)
+            }
+        }
+    }
+}
+
+private fun remoteMarkdownImageSource(source: String): String? {
+    val value = source.trim()
+    return value.takeIf {
+        it.startsWith("https://", ignoreCase = true) ||
+            it.startsWith("http://", ignoreCase = true) ||
+            it.startsWith("data:image/", ignoreCase = true)
+    }
+}
+
+@Composable
+private fun MarkdownImageMessage(
+    name: String,
+    message: String? = null,
+    loading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+) {
+    val colors = LocalAAColors.current
+    Column(
+        Modifier.fillMaxWidth().aspectRatio(1.6f).background(colors.subtle),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (loading) {
+            CircularProgressIndicator()
+        } else {
+            Text(name, color = colors.ink)
+            if (message != null) Text(message, color = colors.inkSoft)
+            if (onRetry != null) {
+                TextButton(onClick = onRetry) { Text(text = stringResource(R.string.common_retry)) }
             }
         }
     }

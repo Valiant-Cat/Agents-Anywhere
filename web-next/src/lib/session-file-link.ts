@@ -13,6 +13,7 @@ const LINE_ANCHOR = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/
 const LINE_SUFFIX = /:\d+(?:-\d+)?(?::\d+)?$/
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/
 const PATH_ROOT = /^(?:\/|~[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\\\\)/
+const SERVER_ASSET_PATH = /^\/(?:api|download|_next|images)\//
 const EXTENSION = /^[a-z0-9]+$/
 const SHELL_SYNTAX = /[|&;<>`*?"]|\$\(|(?:^|\s)-{1,2}[A-Za-z]/
 
@@ -107,6 +108,22 @@ export function sessionFileLinkPath(destination: string): string | null {
   value = value.replace(LINE_ANCHOR, "")
   value = decodePercentEscapes(value) ?? value
   return cleanFilePath(value)
+}
+
+/**
+ * Resolve a Markdown image source to a work-device path only when it is a
+ * session file that the renderer can read through the current Connector.
+ */
+export function sessionFileImagePath(
+  destination: string,
+  canReadSessionFiles: boolean,
+): string | null {
+  if (!canReadSessionFiles) return null
+  const value = destination.trim()
+  if (!value || isExternalMarkdownHref(value) || SERVER_ASSET_PATH.test(value)) {
+    return null
+  }
+  return sessionFileLinkPath(value)
 }
 
 /**

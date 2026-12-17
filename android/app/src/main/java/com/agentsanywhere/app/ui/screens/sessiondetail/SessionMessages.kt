@@ -453,7 +453,10 @@ internal fun MessageList(
             }
     }
 
-    CompositionLocalProvider(LocalTimelineReading provides reading) {
+    CompositionLocalProvider(
+        LocalTimelineReading provides reading,
+        LocalWorkspaceImageLoader provides loadWorkspaceImage,
+    ) {
         Box(Modifier.fillMaxSize()) {
             SessionSelectionContainer(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
@@ -2077,16 +2080,6 @@ internal fun TimelineMessage.toolSummaryTarget(): String {
     } else {
         subtitle.ifBlank { text }.ifBlank { title }
     }
-}
-
-/**
- * Loads a workspace image shown in a timeline row. With `cacheOnly` it never
- * touches the network and returns null when nothing was downloaded yet.
- */
-internal typealias WorkspaceImageLoader = suspend (path: String, cacheOnly: Boolean) -> Result<File?>
-
-private val UnavailableWorkspaceImageLoader: WorkspaceImageLoader = { _, _ ->
-    Result.failure(IllegalStateException("Workspace image loading is unavailable."))
 }
 
 @Composable
