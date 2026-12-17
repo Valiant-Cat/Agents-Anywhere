@@ -15,6 +15,7 @@ function buildResponse({
   externalState = "READY_FOR_BETA_SUBMISSION",
   groupIds = [],
   submission = null,
+  hasBetaDetail = true,
 }) {
   return {
     data: [
@@ -40,7 +41,9 @@ function buildResponse({
               : null,
           },
           buildBetaDetail: {
-            data: { type: "buildBetaDetails", id: "detail-1" },
+            data: hasBetaDetail
+              ? { type: "buildBetaDetails", id: "detail-1" }
+              : null,
           },
         },
       },
@@ -51,11 +54,15 @@ function buildResponse({
         id: "pre-1",
         attributes: { version: "2.2.10016" },
       },
-      {
-        type: "buildBetaDetails",
-        id: "detail-1",
-        attributes: { externalBuildState: externalState },
-      },
+      ...(hasBetaDetail
+        ? [
+            {
+              type: "buildBetaDetails",
+              id: "detail-1",
+              attributes: { externalBuildState: externalState },
+            },
+          ]
+        : []),
       ...groupIds.map((id) => ({
         type: "betaGroups",
         id,
@@ -300,6 +307,77 @@ test("ensureExternalTesting attaches and submits a processed build", async () =>
         call.body?.data?.relationships?.build?.data?.id === "build-1",
     ),
   );
+});
+
+test("ensureExternalTesting waits for TestFlight detail before attaching", async () => {
+  const calls = [];
+  let buildReads = 0;
+  let attached = false;
+  let submitted = false;
+  const request = async (method, path, options = {}) => {
+    calls.push({ method, path, body: options.body, query: options.query });
+    if (method === "GET" && path === "/builds") {
+      if (!options.query?.["filter[version]"]) return approvedVersionResponse();
+      buildReads += 1;
+      if (buildReads === 1) {
+        return buildResponse({ processingState: "VALID", hasBetaDetail: false });
+      }
+      return buildResponse({
+        externalState: submitted
+          ? "IN_BETA_TESTING"
+          : "READY_FOR_BETA_SUBMISSION",
+        groupIds: attached ? ["external-1"] : [],
+        submission: submitted
+          ? { id: "submission-delayed", state: "APPROVED" }
+          : null,
+      });
+    }
+    if (
+      method === "POST" &&
+      path === "/betaGroups/external-1/relationships/builds"
+    ) {
+      attached = true;
+      return null;
+    }
+    if (method === "POST" && path === "/betaAppReviewSubmissions") {
+      submitted = true;
+      return {
+        data: {
+          type: "betaAppReviewSubmissions",
+          id: "submission-delayed",
+          attributes: { betaReviewState: "WAITING_FOR_REVIEW" },
+        },
+      };
+    }
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+
+  const result = await ensureExternalTesting({
+    request,
+    appId: "app-1",
+    marketingVersion: "2.2.10016",
+    buildNumber: "37.1",
+    group: {
+      id: "external-1",
+      attributes: { name: "外部测试", isInternalGroup: false },
+    },
+    timeoutMs: 10_000,
+    intervalMs: 1,
+    sleep: async () => {},
+    log: () => {},
+  });
+
+  assert.equal(result.status, "submitted_and_approved");
+  const buildReadCalls = calls.filter(
+    (call) => call.method === "GET" && call.path === "/builds" && call.query?.["filter[version]"],
+  );
+  assert.equal(buildReadCalls.length, 4);
+  const attachIndex = calls.findIndex(
+    (call) =>
+      call.method === "POST" &&
+      call.path === "/betaGroups/external-1/relationships/builds",
+  );
+  assert.ok(attachIndex > calls.indexOf(buildReadCalls[1]));
 });
 
 test("ensureExternalTesting is idempotent for a live external build", async () => {

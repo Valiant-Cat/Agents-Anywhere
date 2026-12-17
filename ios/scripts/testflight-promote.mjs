@@ -431,6 +431,7 @@ async function findBuild(request, { appId, marketingVersion, buildNumber }) {
     processingState: build.attributes?.processingState,
     expired: build.attributes?.expired === true,
     usesNonExemptEncryption: build.attributes?.usesNonExemptEncryption,
+    hasBetaDetail: Boolean(build.relationships?.buildBetaDetail?.data),
     externalState: detail?.attributes?.externalBuildState ?? null,
     internalState: detail?.attributes?.internalBuildState ?? null,
     groupIds: groups.map((group) => group.id),
@@ -457,16 +458,20 @@ async function waitForProcessedBuild({
       buildNumber,
     });
     if (build) {
-      lastState = build.processingState;
       if (build.expired) {
         throw new Error(`构建 ${marketingVersion} (${buildNumber}) 已过期`);
       }
-      if (lastState === "FAILED" || lastState === "INVALID") {
+      const processingState = build.processingState;
+      if (processingState === "FAILED" || processingState === "INVALID") {
         throw new Error(
-          `构建 ${marketingVersion} (${buildNumber}) 处理失败：${lastState}`,
+          `构建 ${marketingVersion} (${buildNumber}) 处理失败：${processingState}`,
         );
       }
-      if (lastState === "VALID") return build;
+      if (processingState === "VALID" && build.hasBetaDetail) return build;
+      lastState =
+        processingState === "VALID"
+          ? "初始化 TestFlight"
+          : processingState;
     }
     if (now() >= deadline) {
       throw new Error(
