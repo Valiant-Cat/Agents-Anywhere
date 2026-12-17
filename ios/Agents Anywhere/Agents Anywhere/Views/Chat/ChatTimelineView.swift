@@ -467,6 +467,10 @@ private struct ChatTimelineContent: View, Equatable {
                     onDismiss: { model.session.dismissPendingMessage(id: pending.id) })
                     .id(pending.id)
             }
+            if model.showsAssistantTypingIndicator {
+                AssistantTypingIndicator()
+                    .id("assistant.typing")
+            }
             if model.session.hasNewerItems {
                 Button(action: onLoadLatest) {
                     Group {
@@ -477,8 +481,8 @@ private struct ChatTimelineContent: View, Equatable {
                 .disabled(model.session.isLoadingHistory || isLoadingLatest || isLoadingOlder)
                 .onScrollVisibilityChange { onPromptVisibility($0) }
             }
-            // Constant breathing room and scroll probes. Live runtime activity
-            // sits above the composer so it cannot read as another timeline row.
+            // Constant breathing room and scroll probes. Typing feedback above
+            // owns the waiting state; this tail only keeps the last row clear.
             Color.clear
                 .frame(height: 32)
                 .traceChatLayout("tail-spacer")

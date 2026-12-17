@@ -47,6 +47,10 @@ final class SessionChatModel {
     private(set) var isOpeningSyncing = false
     private(set) var openingError: String?
     @ObservationIgnored private var openingSyncCount = 0
+    @ObservationIgnored private var openingTask: Task<Void, Never>?
+    @ObservationIgnored private var openingGeneration = 0
+    @ObservationIgnored private var hasAttemptedOpening = false
+    @ObservationIgnored private var lastOpeningConnection = V2SessionConnectionState.inactive
     private(set) var responseRevision = 0
     private(set) var commands: [V2RuntimeCommand] = []
     private(set) var isLoadingCommands = false
@@ -80,14 +84,6 @@ final class SessionChatModel {
         guard let status = session.runtime.state?.status else { return false }
         return [.running, .pending, .waiting, .waitingApproval, .stopping, .blocked].contains(status)
     }
-    /// The current turn starts with its latest user message. Runtime state
-    /// refreshes can be recreated, so the message timestamp is the stable clock.
-    var activeTaskStartedAt: Date? {
-        guard session.runtime.state?.status == .running else { return nil }
-        return session.timeline.reversed().first {
-            $0.value.type == .message && $0.value.role == .user
-        }.flatMap { V2Timestamp.date($0.value.createdAt) }
-    }
     /// The configured instance name, like Web, then its runtime type. Status
     /// copy names the Agent the user chose instead of a generic "Agent".
     var agentName: String {
@@ -101,17 +97,35 @@ final class SessionChatModel {
         guard let meta = session.metadata else { return false }
         return (meta.runtimeType ?? meta.runtime) == "dsh"
     }
-    var sendingPlaceholder: String? {
-        let submitting = session.pendingMessages.contains { $0.delivery == .sending || $0.delivery == .accepted }
-        // The pending bubble already owns the delivery indicator; do not repeat
-        // the same state above the composer.
-        if submitting { return nil }
-        if session.awaitingReplyID != nil { return session.isLocalCreation ? String(localized: "正在创建会话…") : String(localized: "等待 \(agentName) 回应…") }
-        guard session.runtime.isFresh, let status = session.runtime.state?.status else { return nil }
+    /// The assistant-side typing indicator represents runtime work, not message
+    /// delivery. It appears after a confirmed user turn only while no assistant
+    /// content or tool activity has arrived, and hides as soon as one does.
+    var showsAssistantTypingIndicator: Bool {
+        guard !session.isLocalCreation, !session.hasNewerItems, connectorOnline,
+              session.connection == .connected, session.runtime.isFresh,
+              !session.pendingMessages.contains(where: { pending in
+                  switch pending.delivery {
+                  case .sending, .accepted, .uncertain: return true
+                  case .confirmed, .queued, .rejected: return false
+                  }
+              }),
+              let status = session.runtime.state?.status else { return false }
+
+        let isAwaitingReply: Bool
         switch status {
-        case .waiting, .pending: return String(localized: "等待 \(agentName) 回应…")
-        case .running: return String(localized: "\(agentName) 正在处理任务…")
-        default: return nil
+        case .running, .pending, .waiting:
+            isAwaitingReply = true
+        case .idle:
+            isAwaitingReply = session.awaitingReplyID != nil
+        default:
+            isAwaitingReply = false
+        }
+        guard isAwaitingReply,
+              let lastUserIndex = timeline.rows.lastIndex(where: {
+                  $0.value.type == .message && $0.value.role == .user
+              }) else { return false }
+        return !timeline.rows[(lastUserIndex + 1)...].contains {
+            $0.value.hasAssistantResponseContent
         }
     }
     var responseUnavailableReason: String? {
@@ -271,7 +285,67 @@ final class SessionChatModel {
         commandFailure = CommandFeedback(title: String(localized: "无法执行指令"), message: message)
     }
 
+    /// Keep live observation as the only connection owner. The first opening
+    /// starts only after that channel reports connected, while reconnects let the
+    /// repository recover incrementally instead of reloading the opening page.
+    func runSession() async {
+        cancelOpening()
+        hasAttemptedOpening = false
+        let observations = repository.observe(sessionId: session.id)
+        if session.isLocalCreation { requestOpening() }
+        await withTaskCancellationHandler {
+            await timeline.run(
+                observations: observations,
+                sessionID: session.id,
+                repository: repository
+            ) { [weak self] observation in
+                self?.openingObservationReceived(observation)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancelOpening() }
+        }
+        let pendingOpening = openingTask
+        cancelOpening()
+        await pendingOpening?.value
+    }
+
+    private func openingObservationReceived(_ observation: V2SessionObservation) {
+        if observation.data != nil, !isOpeningPrepared { isOpeningPrepared = true }
+        let previousConnection = lastOpeningConnection
+        lastOpeningConnection = observation.connection
+        guard session.isValid, !session.isLocalCreation, openingTask == nil else { return }
+        switch observation.connection {
+        case .connected:
+            if !hasAttemptedOpening || (previousConnection != .connected && openingError != nil) {
+                requestOpening()
+            }
+        case .offline, .failed:
+            if !hasAttemptedOpening { requestOpening() }
+        case .inactive, .connecting, .reconnecting:
+            break
+        }
+    }
+
+    private func requestOpening() {
+        guard session.isValid, openingTask == nil else { return }
+        hasAttemptedOpening = true
+        openingGeneration &+= 1
+        let generation = openingGeneration
+        openingTask = Task { [weak self] in
+            await self?.prepareOpening()
+            guard let self, self.openingGeneration == generation else { return }
+            self.openingTask = nil
+        }
+    }
+
+    private func cancelOpening() {
+        openingGeneration &+= 1
+        openingTask?.cancel()
+        openingTask = nil
+    }
+
     func prepareOpening() async {
+        hasAttemptedOpening = true
         if !timeline.hasPresentedSnapshot { isOpeningPrepared = false }
         openingError = nil
         openingSyncCount += 1
@@ -597,6 +671,22 @@ final class SessionChatModel {
         guard session.isValid else { return nil }
         if let preview { session.attachmentPreviews.cache(preview, for: file) }
         return preview
+    }
+}
+
+private extension V2TimelineItem {
+    var hasAssistantResponseContent: Bool {
+        if isReasoning { return true }
+        switch type {
+        case .message:
+            guard role == .assistant, case let .message(message) = content else { return false }
+            return !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !message.attachments.isEmpty
+        case .reasoning, .tool, .fileChange, .artifact, .attachment:
+            return true
+        default:
+            return false
+        }
     }
 }
 

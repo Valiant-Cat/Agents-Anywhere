@@ -19222,6 +19222,23 @@
         }
       }
     },
+    "正在等待回复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for reply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待回复"
+          }
+        }
+      }
+    },
     "用时": {
       "extractionState": "manual",
       "localizations": {

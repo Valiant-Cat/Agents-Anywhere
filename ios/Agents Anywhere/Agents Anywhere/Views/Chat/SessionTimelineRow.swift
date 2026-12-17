@@ -38,8 +38,8 @@ struct SessionTimelineRow: View, Equatable {
                         if !files.isEmpty {
                             ChatMessageAttachments(files: files, onOpen: onAttachment, loadThumbnail: chat.thumbnail, alignment: .leading)
                         }
-                        // Waiting feedback lives in the fixed header slot. An
-                        // extra placeholder row would disappear on the first token.
+                        // Waiting feedback lives after the latest user turn and
+                        // disappears once the assistant produces visible content.
                         if !row.value.isStreamingText {
                             if row.value.status == .interrupted || row.value.status == .cancelled {
                                 Text(String(localized: "已停止生成")).font(.caption).foregroundStyle(.secondary)

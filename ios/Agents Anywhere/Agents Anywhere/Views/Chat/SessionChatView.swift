@@ -164,10 +164,8 @@ struct SessionChatView: View, Equatable {
         }
         .task(id: hasStartedLoading) {
             guard hasStartedLoading else { return }
-            // Reattaching a loaded detail only resumes observation.
-            await model.prepareOpening()
-            guard !Task.isCancelled else { return }
-            await model.timeline.run(sessionID: session.id, repository: model.repository)
+            // Establish the live channel before publishing synchronization.
+            await model.runSession()
         }
         .task(id: model.isOpeningReady) {
             guard model.isOpeningReady else { return }
@@ -247,9 +245,6 @@ struct SessionChatView: View, Equatable {
             }
             SessionGoalPanel(chat:model)
             SessionMessageQueuePanel(chat: model)
-            if model.planReviewTarget == nil {
-                SessionRuntimeActivityView(chat: model)
-            }
             ChatComposerDock(draft: session.composer,
                 maximumEditorHeight: min(160, max(72, availableHeight * 0.30)), controls: controls,
                 options: composerOptions, availableHeight: availableHeight,

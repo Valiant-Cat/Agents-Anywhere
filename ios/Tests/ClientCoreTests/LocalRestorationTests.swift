@@ -4,10 +4,15 @@ import Testing
 
 @Suite @MainActor struct LocalRestorationTests {
     private func location() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("aa-local-tests-" + UUID().uuidString) }
-    private func repo(_ http: TestHTTPTransport, local: V2LocalStore) -> V2SessionRepository {
+    private func repo(
+        _ http: TestHTTPTransport,
+        local: V2LocalStore,
+        realtime: TestRealtimeAPI? = nil
+    ) -> V2SessionRepository {
         let runtime = V2RuntimeAPI(transport: http)
         return .init(scope: .init(serverURL: URL(string: "https://example.test")!, accountID: "account"),
-            detail: .init(sessionAPI: V2SessionAPI(transport: http), runtimeAPI: runtime, realtimeAPI: TestRealtimeAPI()),
+            detail: .init(sessionAPI: V2SessionAPI(transport: http), runtimeAPI: runtime,
+                realtimeAPI: realtime ?? TestRealtimeAPI()),
             interactions: .init(runtimeAPI: runtime), localStore: local)
     }
     @Test func launchIdentityAndNavigationAreBoundToServerAccountAndCredential() throws {
@@ -66,6 +71,37 @@ import Testing
         #expect(chat.isOpeningReady && chat.timeline.rows.count == 1)
         #expect(chat.session.draft == "本地草稿" && http.calls.isEmpty)
         restored.reset(); await store.close(removing: true)
+    }
+    @Test func restoredDiskHistoryAppearsWhileLiveConnectionIsStillConnecting() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let store = V2LocalStore(directory: url)
+        let first = repo(TestHTTPTransport(), local: store)
+        let data = try await first.load(sessionId: "session")
+        await store.saveSession(V2SessionArchive(data: data, model: first.session(id: "session")))
+        first.reset()
+
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI(), ticketGate = TestGate()
+        realtime.ticketGate = ticketGate
+        let restored = repo(http, local: V2LocalStore(directory: url), realtime: realtime)
+        let chat = SessionChatModel(session: restored.session(id: "session"), repository: restored,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+        let running = Task { await chat.runSession() }
+        defer {
+            running.cancel()
+            ticketGate.release()
+            restored.reset()
+        }
+
+        try await eventually { chat.session.connection == .connecting && chat.isOpeningReady }
+        #expect(chat.timeline.rows.count == 1 && chat.headerStatus == .connecting)
+        #expect(http.count("snapshot") == 0)
+
+        ticketGate.release()
+        try await eventually {
+            chat.session.connection == .connected && chat.session.runtime.isFresh && !chat.isOpeningSyncing
+        }
+        #expect(chat.isOpeningReady && chat.headerStatus == nil && http.count("snapshot") == 0)
+        await store.close(removing: true)
     }
     @Test func openingLargeDiskCacheOfflineStillStartsWithFiveTurns() async throws {
         let url = location(); defer { try? FileManager.default.removeItem(at: url) }

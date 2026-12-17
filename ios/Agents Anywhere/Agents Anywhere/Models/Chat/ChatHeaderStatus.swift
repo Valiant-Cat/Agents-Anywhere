@@ -48,8 +48,16 @@ extension SessionChatModel {
         if session.isLocalCreation { return nil }
         if session.network.availability == .offline || session.connection == .offline { return .networkOffline }
         if session.metadata?.connectorStatus == .offline { return .deviceOffline }
-        if session.connection == .reconnecting { return .reconnecting }
-        if session.connection == .connecting { return .connecting }
+        switch session.connection {
+        case .reconnecting:
+            return .reconnecting
+        case .connecting:
+            return .connecting
+        case .inactive, .failed:
+            return nil
+        case .offline, .connected:
+            break
+        }
         if isOpeningSyncing { return .syncing }
         if openingError != nil && !timeline.hasPresentedSnapshot { return nil }
         if !session.runtime.isFresh {

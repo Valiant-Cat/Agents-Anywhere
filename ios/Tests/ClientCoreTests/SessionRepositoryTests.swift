@@ -74,7 +74,7 @@ import Testing
         let model = repo.session(id: "session")
         let connection = Task { await model.connect() }
         defer { connection.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         let row = try #require(model.timeline.first)
         let invalidated = Mutex(false)
         let same = withObservationTracking {
@@ -106,6 +106,46 @@ import Testing
         #expect(!model.runtime.isFresh)
     }
 
+    @Test func realtimeSubscriptionCompletesBeforeInitialSnapshot() async throws {
+        let http = TestHTTPTransport(), gate = TestGate(), realtime = TestRealtimeAPI()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") { await gate.wait() }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http, realtime: realtime)
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer {
+            gate.release()
+            connection.cancel()
+            repo.reset()
+        }
+
+        try await eventually { http.count("snapshot") == 1 }
+        #expect(model.connection == .connected)
+        #expect(!model.runtime.isFresh)
+
+        gate.release()
+        try await eventually { model.timeline.count == 1 && model.runtime.isFresh }
+        #expect(model.connection == .connected)
+    }
+
+    @Test func observePublishesConnectionPhaseBeforeItsFirstRead() {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI(), gate = TestGate()
+        realtime.ticketGate = gate
+        let repo = repository(transport: http, realtime: realtime)
+        let model = repo.session(id: "session")
+        let observations = repo.observe(sessionId: "session")
+        defer {
+            gate.release()
+            repo.reset()
+        }
+
+        #expect(model.connection == .connecting)
+        #expect(http.count("snapshot") == 0)
+        withExtendedLifetime(observations) {}
+    }
+
     @Test func observersShareSocketRecoverAfterSubscribeAndKeepRowIdentity() async throws {
         let http = TestHTTPTransport(); let realtime = TestRealtimeAPI()
         let repo = repository(transport: http, realtime: realtime)
@@ -113,7 +153,7 @@ import Testing
         let model = repo.session(id: "session")
         let one = Task { await model.connect() }; let two = Task { await model.connect() }
         defer { one.cancel(); two.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         #expect(realtime.tickets == 1)
         #expect(realtime.recoveries == ["seq:10"])
         #expect(model.canSend)
@@ -134,7 +174,7 @@ import Testing
         defer { repo.reset() }
         let model = repo.session(id: "session"); let task = Task { await model.connect() }
         defer { task.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         model.draft = "Unsent"
         realtime.yield(try event("timeline.item_created", seq: 11, payload: ["item": itemObject(id: "second", order: 2, seq: 11)]))
         try await eventually { model.timeline.count == 2 }
@@ -147,7 +187,7 @@ import Testing
         _ = try await repo.load(sessionId: "session")
         #expect(http.count("snapshot") == 1)
         repo.updateConnectivity(V2NetworkStatus(availability: .online, isExpensive: true, isConstrained: true))
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         #expect(realtime.tickets == 2)
         #expect(realtime.recoveries.last == "seq:11")
         #expect(model.canSend)
@@ -161,13 +201,18 @@ import Testing
         defer { repo.reset() }
         let model = repo.session(id: "session"); let task = Task { await model.connect() }
         defer { task.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         repo.suspend()
         #expect(model.connection == .inactive)
         #expect(model.timeline.count == 1)
+        let gate = TestGate()
+        realtime.ticketGate = gate
         repo.resume()
+        #expect(model.connection == .reconnecting)
+        gate.release()
         try await eventually { model.connection == .connected }
         #expect(realtime.tickets == 2)
+        try await eventually { realtime.recoveries.last == "seq:10" && model.runtime.isFresh }
     }
 
     @Test func recoverableSocketLossUsesReconnectStatusWithoutShowingFailure() async throws {
@@ -176,7 +221,7 @@ import Testing
         defer { repo.reset() }
         let model = repo.session(id: "session"); let task = Task { await model.connect() }
         defer { task.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
 
         let gate = TestGate()
         realtime.ticketGate = gate
@@ -185,7 +230,7 @@ import Testing
 
         #expect(model.failure == nil)
         gate.release()
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         #expect(realtime.tickets == 2)
         #expect(model.failure == nil)
     }
@@ -196,7 +241,7 @@ import Testing
         defer { repo.reset() }
         let model = repo.session(id: "session"); let task = Task { await model.connect() }
         defer { task.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
 
         realtime.failLast(HTTPError.unauthorized)
         try await eventually { model.failure?.kind == .authentication }
@@ -260,7 +305,7 @@ import Testing
         defer { repo.reset() }
         let model = repo.session(id: "session"); let task = Task { await model.connect() }
         defer { task.cancel() }
-        try await eventually { model.connection == .connected }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
         realtime.yield(try event("vendor.updated", seq: 11))
         try await eventually { repo.cached(sessionId: "session")?.cursor == "seq:11" }
         realtime.onRecover = { V2EventRecoveryResponse(events: [], nextCursor: "seq:4", snapshotRequired: true, serverTime: "") }

@@ -94,47 +94,69 @@ import Testing
         #expect(chat.headerStatus == nil)
         try update(chat, status: .running)
         #expect(chat.headerStatus == nil)
-        #expect(chat.sendingPlaceholder == "\(chat.agentName) 正在处理任务…")
-        try update(chat, status: .running, runtimeName: "  ", runtimeType: "Claude Code")
-        #expect(chat.sendingPlaceholder == "Claude Code 正在处理任务…")
-        try update(chat, status: .running, runtimeName: "Work Codex", runtimeType: "Codex")
-        #expect(chat.sendingPlaceholder == "Work Codex 正在处理任务…")
-        try update(chat, status: .pending, runtimeName: "Work Codex")
-        #expect(chat.sendingPlaceholder == "等待 Work Codex 回应…")
         try update(chat, status: .stopping)
         #expect(chat.headerStatus == .stopping)
         try update(chat, status: .waitingApproval)
         #expect(chat.headerStatus == .waitingForResponse)
     }
 
-    @Test func activeElapsedUsesLatestUserMessageOnlyWhileRunning() throws {
+    @Test func assistantTypingIndicatorTracksOnlyAnUnansweredLiveTurn() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
-        var older = try itemObject(id: "user-old", order: 1, text: "Older", clientID: "old")
-        older["createdAt"] = "2026-09-05T11:55:00Z"
-        let reply = try itemObject(id: "reply", order: 2, text: "Reply")
-        var latest = try itemObject(id: "user-latest", order: 3, text: "Latest", clientID: "new")
-        latest["createdAt"] = "2026-09-05T12:05:00Z"
-        let items = [older, reply, latest]
+        let olderReply = try itemObject(id: "older-reply", order: 1, text: "Earlier answer", role: "assistant")
+        let user = try itemObject(
+            id: "user", order: 2, text: "Question", role: "user",
+            sourceType: "userMessage"
+        )
+        let emptyReply = try itemObject(
+            id: "reply", order: 3, text: "", role: "assistant", status: "running"
+        )
+        let reply = try itemObject(id: "reply", order: 3, text: "Answer", role: "assistant")
+        var reasoning = try itemObject(id: "reasoning", order: 3, text: "", role: "assistant")
+        reasoning["type"] = "reasoning"
+        reasoning["content"] = ["summaries": [["text": "Thinking"]]]
+        var tool = try itemObject(id: "tool", order: 3)
+        tool["type"] = "tool"
+        tool["content"] = ["name": "shell", "input": ["command": "pwd"]]
 
-        try update(chat, status: .running, items: items)
-        #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:05:00Z"))
-        #expect(chat.sendingPlaceholder == "\(chat.agentName) 正在处理任务…")
-        try update(chat, status: .waiting, items: items)
-        #expect(chat.activeTaskStartedAt == nil)
-        #expect(chat.sendingPlaceholder == "等待 \(chat.agentName) 回应…")
+        try present([olderReply, user], in: chat)
+        for status: V2RuntimeStatus in [.running, .pending, .waiting] {
+            try update(chat, status: status)
+            #expect(chat.showsAssistantTypingIndicator)
+        }
+        try present([olderReply, user, emptyReply], in: chat)
+        #expect(chat.showsAssistantTypingIndicator)
+        try update(chat, status: .waitingApproval)
+        #expect(!chat.showsAssistantTypingIndicator)
+        try update(chat, status: .running, networkOffline: true)
+        #expect(!chat.showsAssistantTypingIndicator)
+
+        try update(chat, status: .running)
+        try present([olderReply, user, reply], in: chat)
+        #expect(!chat.showsAssistantTypingIndicator)
+        try present([olderReply, user, reasoning], in: chat)
+        #expect(!chat.showsAssistantTypingIndicator)
+        try present([olderReply, user, tool], in: chat)
+        #expect(!chat.showsAssistantTypingIndicator)
+        try update(chat, status: .idle)
+        try present([user], in: chat)
+        #expect(!chat.showsAssistantTypingIndicator)
     }
 
-    @Test func pendingBubbleDoesNotRepeatDeliveryStatusAboveComposer() {
+    @Test func pendingBubbleSuppressesAssistantTypingIndicator() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
+        try present([
+            try itemObject(id: "user", order: 1, text: "Hello", role: "user", sourceType: "userMessage"),
+        ], in: chat)
+        try update(chat, status: .running)
         let pending = V2PendingMessage(id: "local", content: "Hello", attachmentIDs: [])
         chat.session.stage(pending)
         chat.timeline.synchronizePending(chat.session.pendingMessages)
         #expect(chat.timeline.pendingMessages.count == 1)
-        #expect(chat.sendingPlaceholder == nil)
+        #expect(!chat.showsAssistantTypingIndicator)
         pending.update(.accepted)
-        #expect(chat.sendingPlaceholder == nil)
+        #expect(!chat.showsAssistantTypingIndicator)
     }
 
     @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {
@@ -157,6 +179,8 @@ import Testing
         #expect(chat.headerStatus == .reconnecting)
         try update(chat, status: .idle, connection: .offline)
         #expect(chat.headerStatus == .networkOffline)
+        try update(chat, status: .running, fresh: false, connection: .inactive)
+        #expect(chat.headerStatus == nil)
     }
 
     @Test func runtimeReasonRemainsAvailableWithoutAddingAMessage() throws {
@@ -177,7 +201,6 @@ import Testing
     private func update(_ chat: SessionChatModel, status: V2RuntimeStatus, fresh: Bool = true,
         networkOffline: Bool = false, deviceOffline: Bool = false,
         connection: V2SessionConnectionState = .connected, failure: V2ClientFailure? = nil, reason: String? = nil,
-        runtimeName: String? = nil, runtimeType: String? = nil,
         items: [[String: Any]]? = nil) throws {
         var raw = try fixtureObject("snapshot")
         var state = raw["state"] as! [String: Any]
@@ -186,8 +209,6 @@ import Testing
         raw["state"] = state
         var meta = raw["session"] as! [String: Any]
         meta["connectorStatus"] = deviceOffline ? "offline" : "online"
-        if let runtimeName { meta["runtimeName"] = runtimeName }
-        if let runtimeType { meta["runtimeTypeDisplayName"] = runtimeType }
         raw["session"] = meta
         if let items {
             var timeline = raw["timeline"] as! [String: Any]
@@ -199,5 +220,10 @@ import Testing
         data.notices = []
         chat.session.update(V2SessionObservation(sessionId: "session", data: data, connection: connection, error: failure),
             network: V2NetworkStatus(availability: networkOffline ? .offline : .online))
+    }
+
+    private func present(_ items: [[String: Any]], in chat: SessionChatModel) throws {
+        let timelineItems = try items.map { try decode($0, as: V2TimelineItem.self) }
+        chat.timeline.presentOpening(timelineItems, pendingMessages: chat.session.pendingMessages)
     }
 }

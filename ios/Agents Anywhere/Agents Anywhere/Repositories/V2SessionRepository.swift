@@ -209,6 +209,11 @@ final class V2SessionRepository {
         let observerID = UUID()
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             entry.observers[observerID] = continuation
+            // Publish the connection phase before the first observation can be
+            // consumed. Otherwise a cold open briefly reports neither
+            // connecting nor syncing, and a resumed session briefly reports
+            // inactive before its reconnect task starts.
+            start(entry)
             continuation.yield(observation(entry))
             continuation.onTermination = { [weak self, weak entry] _ in
                 Task { @MainActor [weak self, weak entry] in
@@ -220,7 +225,6 @@ final class V2SessionRepository {
                     }
                 }
             }
-            start(entry)
         }
     }
 
@@ -566,6 +570,11 @@ final class V2SessionRepository {
     private func start(_ entry: Entry) {
         guard isCurrent(entry), !entry.model.isLocalCreation, !suspended, network.availability != .offline,
               !entry.observers.isEmpty, entry.connectionTask == nil else { return }
+        let initial: V2SessionConnectionState = entry.hasConnected ? .reconnecting : .connecting
+        if entry.connection != initial {
+            entry.connection = initial
+            emit(entry, persist: false)
+        }
         let connectionID = UUID()
         entry.connectionID = connectionID
         entry.connectionTask = Task { [weak self] in
@@ -576,25 +585,25 @@ final class V2SessionRepository {
             var attempt = 0
             while self.isCurrent(entry), entry.connectionID == connectionID, !Task.isCancelled {
                 do {
-                    entry.connection = attempt == 0 ? .connecting : .reconnecting
-                    self.emit(entry, persist: false)
-                    _ = try await self.load(sessionId: entry.id)
-                    if entry.needsSnapshot {
-                        _ = try await self.hydrate(entry)
-                        entry.needsSnapshot = false
-                    }
+                    async let restored: Void = self.restoreCachedSession(id: entry.id)
                     let events = try await self.detail.updates(sessionId: entry.id, clientId: "ios-session-\(connectionID)")
+                    await restored
+                    try self.requireCurrent(entry)
                     for try await event in events {
                         try self.requireCurrent(entry)
                         guard entry.connectionID == connectionID else { return }
                         if event.type == "session.subscribed" {
                             // The socket is registered before recovery, closing the snapshot/subscribe race.
+                            entry.projection?.markStale()
+                            entry.connection = .connected
+                            entry.hasConnected = true
+                            attempt = 0
+                            self.emit(entry, persist: false)
+                            // Subscription completes the connection phase. Recovery
+                            // and live-state refresh remain visible as synchronization.
                             try await self.reconcile(entry)
                             try self.requireCurrent(entry)
                             guard entry.connectionID == connectionID else { return }
-                            entry.connection = .connected
-                            attempt = 0
-                            self.emit(entry, persist: false)
                         } else {
                             try await self.receive(event, entry: entry)
                         }
@@ -671,7 +680,10 @@ final class V2SessionRepository {
         let version = entry.connectionID
         let task = Task { [self] in
             defer { if entry.connectionID == version { entry.recoveryTask = nil } }
-            if entry.projection == nil { _ = try await hydrate(entry) }
+            if entry.projection == nil || entry.needsSnapshot {
+                _ = try await hydrate(entry)
+                entry.needsSnapshot = false
+            }
             let cursor = entry.projection!.data.cursor
             let recovery = try await detail.recover(sessionId: entry.id, after: cursor)
             try requireCurrent(entry)
@@ -815,6 +827,7 @@ private final class Entry {
     var localReadTask: Task<V2SessionRestore?, Never>?
     var projection: V2SessionProjection?
     var connection = V2SessionConnectionState.inactive
+    var hasConnected = false
     var error: V2ClientFailure?
     var lastAccess = 0
     var readVersion = 0

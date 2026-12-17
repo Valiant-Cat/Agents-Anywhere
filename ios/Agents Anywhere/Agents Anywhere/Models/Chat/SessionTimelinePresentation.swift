@@ -137,6 +137,19 @@ final class SessionTimelinePresentation {
     }
 
     func run(sessionID: V2SessionID, repository: V2SessionRepository) async {
+        await run(
+            observations: repository.observe(sessionId: sessionID),
+            sessionID: sessionID,
+            repository: repository
+        )
+    }
+
+    func run(
+        observations: AsyncStream<V2SessionObservation>,
+        sessionID: V2SessionID,
+        repository: V2SessionRepository,
+        onObservation: (@MainActor @Sendable (V2SessionObservation) -> Void)? = nil
+    ) async {
         let session = repository.session(id: sessionID)
         let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         wake = signal.continuation
@@ -144,9 +157,10 @@ final class SessionTimelinePresentation {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor [weak self] in
                 defer { signal.continuation.finish() }
-                for await value in repository.observe(sessionId: sessionID) {
+                for await value in observations {
                     guard !Task.isCancelled, let self else { return }
                     self.receive(value)
+                    onObservation?(value)
                 }
             }
             group.addTask { @MainActor [weak self] in

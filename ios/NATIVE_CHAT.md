@@ -77,8 +77,12 @@ Semantic error and availability colors remain separate from the primary color.
   session with no local history shows the theme-adaptive record skeleton and a
   matching composer skeleton at the bottom, or a cold-open retry. Both skeleton
   regions share one pulse, horizontal inset, height and corner radius with the
-  real composer. The toolbar shows “正在同步会话状态…” until the refresh settles;
-  a failed refresh keeps cached history visible instead of replacing it. Network
+  real composer. Opening and foreground resume establish the live channel first:
+  the toolbar shows “正在连接…” or “正在重连…”, then “正在同步会话状态…” while
+  subscription recovery and live-state refresh run; a failed refresh keeps cached
+  history visible instead of replacing it. Returning from the background resumes
+  the existing projection and recovers incrementally, without reloading the
+  opening snapshot. Network
   loading still waits for the sidebar animation's completion and another 120 ms;
   a new selection cancels the pending start, and a `StateObject` lifetime holder
   prevents parent updates from constructing and discarding another chat model.
@@ -248,9 +252,10 @@ Semantic error and availability colors remain separate from the primary color.
   take precedence over cached runtime status; malformed data remains an error
   toast rather than being mislabeled as offline. The existing 32-point timeline
   tail stays as invisible scroll breathing room and visibility geometry.
-  Sending/waiting/running feedback renders above the composer, outside the
-  scroll content, so it cannot read as a timeline record. Running feedback keeps
-  its elapsed time inline with the left-aligned status text. Tapping timeline
+  Message delivery stays on the leading edge of the user bubble. Once that
+  message is confirmed, a three-dot waiting animation appears after the latest
+  user turn until assistant text, reasoning or tool activity arrives; there is
+  no separate sending or running footer above the composer. Tapping timeline
   text or tool-call controls dismisses the composer keyboard without blocking
   their actions or scrolling; changing takeover also finishes editing first.
   The timeline and dock are siblings in the page's vertical layout, so composer
@@ -821,7 +826,10 @@ keyboard layout and real mobile-network behavior still need manual validation:
     With the phone drawer fully open, select several sessions, a device and the
     account button; each sidebar action must receive its own tap. Only tapping
     the exposed main-card strip closes the drawer without changing selection.
-    Check Agent/device names and syncing/offline feedback in the header, and the fixed-height sending/running footer.
+    Check Agent/device names and connecting, reconnecting, syncing and offline
+    feedback in the header, plus the unobtrusive waiting animation after a
+    confirmed user message. Confirm there is no reserved sending/running footer
+    above the composer.
     Sync completion and takeover must not move the viewport. Resize the iPad
     split and change Dynamic Type in both directions; blocks should rewrap with
     no reservation from the previous font/column width. Load older pages by tap/pull and check the spinner, retained

@@ -49,6 +49,89 @@ import Testing
         #expect(!model.isOpeningSyncing)
     }
 
+    @Test func connectsLiveChannelBeforeSynchronizingInitialSnapshot() async throws {
+        let http = TestHTTPTransport(), snapshotGate = TestGate(), ticketGate = TestGate()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") { await snapshotGate.wait() }
+            return try http.defaultResponse(call)
+        }
+        let realtime = TestRealtimeAPI()
+        realtime.ticketGate = ticketGate
+        let repo = repository(transport: http, realtime: realtime)
+        let model = SessionChatModel(
+            session: repo.session(id: "session"),
+            repository: repo,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http))
+        )
+        let running = Task { await model.runSession() }
+        defer {
+            running.cancel()
+            ticketGate.release()
+            snapshotGate.release()
+            repo.reset()
+        }
+
+        try await eventually { model.session.connection == .connecting }
+        #expect(model.headerStatus == .connecting)
+        #expect(http.count("snapshot") == 0)
+        #expect(!model.isOpeningSyncing)
+
+        ticketGate.release()
+        try await eventually { model.session.connection == .connected && model.isOpeningSyncing }
+        #expect(model.headerStatus == .syncing)
+        #expect(http.count("snapshot") == 1)
+
+        snapshotGate.release()
+        try await eventually {
+            model.isOpeningReady && !model.isOpeningSyncing && model.headerStatus == nil
+        }
+    }
+
+    @Test func backgroundResumeReconnectsBeforeResynchronizingWithoutReloadingSnapshot() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        let ticketGate = TestGate(), syncGate = TestGate()
+        let repo = repository(transport: http, realtime: realtime)
+        let model = SessionChatModel(
+            session: repo.session(id: "session"),
+            repository: repo,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http))
+        )
+        let running = Task { await model.runSession() }
+        defer {
+            running.cancel()
+            ticketGate.release()
+            syncGate.release()
+            repo.reset()
+        }
+
+        try await eventually {
+            model.isOpeningReady && model.session.connection == .connected && model.session.runtime.isFresh
+        }
+        #expect(http.count("snapshot") == 1)
+
+        repo.suspend()
+        #expect(model.session.connection == .inactive)
+        #expect(model.headerStatus == nil)
+
+        realtime.ticketGate = ticketGate
+        realtime.onRecover = {
+            await syncGate.wait()
+            return V2EventRecoveryResponse(events: [], nextCursor: "seq:10", snapshotRequired: false, serverTime: "")
+        }
+        repo.resume()
+        #expect(model.headerStatus == .reconnecting)
+        #expect(http.count("snapshot") == 1)
+
+        ticketGate.release()
+        try await eventually {
+            model.session.connection == .connected && model.headerStatus == .syncing
+        }
+        syncGate.release()
+        try await eventually { model.session.runtime.isFresh && model.headerStatus == nil }
+        #expect(http.count("snapshot") == 1)
+        #expect(realtime.recoveries == ["seq:10", "seq:10"])
+    }
+
     @Test func openingWithoutCacheKeepsTheSkeletonUntilTheSnapshotArrives() async throws {
         let http = TestHTTPTransport(), gate = TestGate()
         http.respond = { call in
@@ -62,7 +145,7 @@ import Testing
         try await eventually { http.count("snapshot") == 1 }
         #expect(!model.isOpeningPrepared && !model.isOpeningReady)
         #expect(model.isOpeningSyncing && model.timeline.rows.isEmpty)
-        #expect(model.headerStatus == .syncing)
+        #expect(model.headerStatus == nil)
 
         gate.release()
         await opening.value
@@ -112,7 +195,7 @@ import Testing
         }
         #expect(model.isOpeningReady && model.isOpeningSyncing)
         #expect(model.timeline.rows.map(\.id) == ["item-1", "item-2"])
-        #expect(model.headerStatus == .syncing)
+        #expect(model.headerStatus == nil)
 
         gate.release()
         await opening.value
@@ -152,6 +235,59 @@ import Testing
         await model.prepareOpening()
         #expect(model.isOpeningReady && !model.isOpeningSyncing && model.openingError != nil)
         #expect(model.timeline.rows.map(\.id) == ["item-1", "item-2"])
+    }
+
+    @Test func failedOpeningRefreshDoesNotRepeatWhileTheConnectionStaysLive() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") {
+                var snapshot = try fixtureObject("snapshot")
+                var timeline = snapshot["timeline"] as! [String: Any]
+                timeline["items"] = try [3, 4].map { try itemObject(id: "item-\($0)", order: $0) }
+                timeline["hasMore"] = true; snapshot["timeline"] = timeline
+                return try JSONSerialization.data(withJSONObject: snapshot)
+            }
+            if call.path.hasSuffix("timeline") {
+                if call.query.contains(where: { $0.name == "mode" && $0.value == "history" }) {
+                    var page = try fixtureObject("timeline")
+                    page["items"] = try [1, 2].map { try itemObject(id: "item-\($0)", order: $0) }
+                    page["hasMore"] = false
+                    return try JSONSerialization.data(withJSONObject: page)
+                }
+                throw URLError(.timedOut)
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http, realtime: realtime,
+            policy: .init(maximumSessions: 8, maximumTimelineItems: 2, catalogLifetime: 30))
+        _ = try await repo.load(sessionId: "session")
+        _ = try await repo.loadOlder(sessionId: "session")
+        let model = SessionChatModel(session: repo.session(id: "session"), repository: repo,
+            attachments: .init(attachmentAPI: V2AttachmentAPI(transport: http)))
+        let running = Task { await model.runSession() }
+        defer {
+            running.cancel()
+            repo.reset()
+        }
+        func latestRefreshCount() -> Int {
+            http.calls.filter { call in
+                call.path.hasSuffix("timeline")
+                    && call.query.contains { $0.name == "mode" && $0.value == "latest" }
+            }.count
+        }
+
+        try await eventually {
+            model.session.connection == .connected
+                && model.openingError != nil && !model.isOpeningSyncing
+        }
+        #expect(latestRefreshCount() == 1)
+        #expect(model.isOpeningReady && model.timeline.rows.map(\.id) == ["item-1", "item-2"])
+
+        realtime.yield(try event("vendor.updated", seq: 11))
+        try await eventually {
+            repo.cached(sessionId: "session")?.lastExtensionEvent?.sequence == 11
+        }
+        #expect(latestRefreshCount() == 1)
     }
 
     @Test func cachedLargeSessionShowsTheLatestPageImmediatelyWithoutReloadingHistory() async throws {
