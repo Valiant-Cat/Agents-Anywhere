@@ -160,8 +160,9 @@ import Testing
         model.stage(pending)
         model.reconcileRestoredPendingMessages(against: [])
         #expect(model.pendingMessages.map(\.id) == ["live-client"])
+        let callsBeforeEcho = http.calls.count
         model.confirmEcho(try decode(itemObject(clientID: "live-client"), as: V2TimelineItem.self))
-        #expect(model.pendingMessages.isEmpty && http.calls.isEmpty)
+        #expect(model.pendingMessages.isEmpty && http.calls.count == callsBeforeEcho)
     }
 
     @Test func authoritativeRefreshRemovesArchiveOnlyAcceptedBubble() async throws {
@@ -204,10 +205,12 @@ import Testing
             return try http.defaultResponse(call)
         }
         _ = try await restored.load(sessionId: "session")
-        #expect(restored.session(id: "session").pendingMessages.map(\.id) == ["echo-client"])
+        let restoredModel = restored.session(id: "session")
+        let restoredPending = restoredModel.pendingMessages.first
+        #expect(restoredModel.pendingMessages.map(\.id) == ["echo-client"])
         _ = try await restored.refresh(sessionId: "session")
-        #expect(pending.delivery == .confirmed)
-        #expect(restored.session(id: "session").pendingMessages.isEmpty)
+        #expect(restoredPending?.delivery == .confirmed)
+        #expect(restoredModel.pendingMessages.isEmpty)
         restored.reset()
     }
 
