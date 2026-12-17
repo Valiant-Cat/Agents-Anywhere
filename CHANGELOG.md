@@ -7,10 +7,17 @@
 ### Android 与 iOS
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
-- iOS 打开没有本地记录的新会话时，聊天记录和底部输入区会同时显示骨架屏。
-- iOS 会话记录参考桌面端，在距顶部 96pt 时自动加载更早的 5 轮记录，首屏不足时逐页补齐，加载后保持阅读位置，失败后不会原地反复请求。
-- 修复 iOS 在服务端没有对应记录时仍显示本地发送气泡的问题；等待确认的记录现在可以查看原因并移除，服务端权威同步确认不存在后也会自动清理。
-- iOS 用户发送的图片和文字气泡恢复按内容自身宽度靠右排列，小图不再被放大或居中，超过预览上限时才等比缩小。
+
+## 2.2.0.23（2026-12-17）
+
+[iOS TestFlight 发布说明](docs/releases/2.2.0.23.md)
+
+### iOS
+
+- iOS 打开没有本地记录的新会话时，聊天记录和底部输入区会同时显示骨架屏。（[f8ea6b9f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f8ea6b9f)）
+- iOS 会话记录参考桌面端，在距顶部 96pt 时自动加载更早的 5 轮记录，首屏不足时逐页补齐，加载后保持阅读位置，失败后不会原地反复请求。（[f8ea6b9f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f8ea6b9f)）
+- 修复 iOS 在服务端没有对应记录时仍显示本地发送气泡的问题；等待确认的记录现在可以查看原因并移除，服务端权威同步确认不存在后也会自动清理。（[f8ea6b9f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f8ea6b9f)）
+- iOS 用户发送的图片和文字气泡恢复按内容自身宽度靠右排列，小图不再被放大或居中，超过预览上限时才等比缩小。（[f8ea6b9f](https://github.com/Valiant-Cat/Agents-Anywhere/commit/f8ea6b9f)）
 
 ## 2.2.0.22（2026-12-17）
 
