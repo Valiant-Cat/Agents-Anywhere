@@ -18,8 +18,12 @@ import Testing
 
     @Test func prefetchMatchesDesktopAndTriggersOnlyNearTheTop() {
         var prefetch = TimelineHistoryPrefetch()
-        #expect(!prefetch.shouldBegin(in: viewport(distanceFromTop: 97), canLoad: true))
-        #expect(prefetch.shouldBegin(in: viewport(distanceFromTop: 96), canLoad: true))
+        let outsideTrigger = prefetch.shouldBegin(
+            in: viewport(distanceFromTop: 97), canLoad: true)
+        #expect(!outsideTrigger)
+        let insideTrigger = prefetch.shouldBegin(
+            in: viewport(distanceFromTop: 96), canLoad: true)
+        #expect(insideTrigger)
     }
 
     @Test func shortFirstPageKeepsAskingForPagesAfterProgress() {
@@ -32,13 +36,17 @@ import Testing
         #expect(!TimelineHistoryPrefetch.needsOlderPage(in: TimelineViewport()))
 
         var prefetch = TimelineHistoryPrefetch()
-        #expect(prefetch.shouldBegin(in: short, canLoad: true))
+        let firstRequest = prefetch.shouldBegin(in: short, canLoad: true)
+        #expect(firstRequest)
         // The request consumes the arm. Success re-arms only after real progress.
-        #expect(!prefetch.shouldBegin(in: short, canLoad: true))
+        let repeatedRequest = prefetch.shouldBegin(in: short, canLoad: true)
+        #expect(!repeatedRequest)
         prefetch.pageLoaded(madeProgress: false)
-        #expect(!prefetch.shouldBegin(in: short, canLoad: true))
+        let requestWithoutProgress = prefetch.shouldBegin(in: short, canLoad: true)
+        #expect(!requestWithoutProgress)
         prefetch.pageLoaded(madeProgress: true)
-        #expect(prefetch.shouldBegin(in: short, canLoad: true))
+        let requestAfterProgress = prefetch.shouldBegin(in: short, canLoad: true)
+        #expect(requestAfterProgress)
     }
 
     @Test func oneApproachLoadsOnlyOnePageUntilTheReaderMovesAwayOrRetries() {
