@@ -309,9 +309,10 @@ test("ensureExternalTesting attaches and submits a processed build", async () =>
   );
 });
 
-test("ensureExternalTesting waits for TestFlight detail before attaching", async () => {
+test("ensureExternalTesting hydrates TestFlight detail before attaching", async () => {
   const calls = [];
   let buildReads = 0;
+  let detailReads = 0;
   let attached = false;
   let submitted = false;
   const request = async (method, path, options = {}) => {
@@ -323,6 +324,7 @@ test("ensureExternalTesting waits for TestFlight detail before attaching", async
         return buildResponse({ processingState: "VALID", hasBetaDetail: false });
       }
       return buildResponse({
+        hasBetaDetail: false,
         externalState: submitted
           ? "IN_BETA_TESTING"
           : "READY_FOR_BETA_SUBMISSION",
@@ -331,6 +333,28 @@ test("ensureExternalTesting waits for TestFlight detail before attaching", async
           ? { id: "submission-delayed", state: "APPROVED" }
           : null,
       });
+    }
+    if (
+      method === "GET" &&
+      path === "/builds/build-1/buildBetaDetail"
+    ) {
+      detailReads += 1;
+      if (detailReads === 1) {
+        throw Object.assign(new Error("TestFlight detail not initialized"), {
+          status: 404,
+        });
+      }
+      return {
+        data: {
+          type: "buildBetaDetails",
+          id: "detail-1",
+          attributes: {
+            externalBuildState: submitted
+              ? "IN_BETA_TESTING"
+              : "READY_FOR_BETA_SUBMISSION",
+          },
+        },
+      };
     }
     if (
       method === "POST" &&

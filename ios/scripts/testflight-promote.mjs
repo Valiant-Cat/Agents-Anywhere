@@ -419,11 +419,24 @@ async function findBuild(request, { appId, marketingVersion, buildNumber }) {
     "betaAppReviewSubmissions",
     build.relationships?.betaAppReviewSubmission?.data?.id,
   );
-  const detail = includedResource(
+  let detail = includedResource(
     included,
     "buildBetaDetails",
     build.relationships?.buildBetaDetail?.data?.id,
   );
+  if (!detail && build.attributes?.processingState === "VALID") {
+    try {
+      detail =
+        (
+          await request(
+            "GET",
+            `/builds/${encodeURIComponent(build.id)}/buildBetaDetail`,
+          )
+        )?.data ?? null;
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+    }
+  }
   const groups = build.relationships?.betaGroups?.data ?? [];
   return {
     id: build.id,
@@ -431,7 +444,9 @@ async function findBuild(request, { appId, marketingVersion, buildNumber }) {
     processingState: build.attributes?.processingState,
     expired: build.attributes?.expired === true,
     usesNonExemptEncryption: build.attributes?.usesNonExemptEncryption,
-    hasBetaDetail: Boolean(build.relationships?.buildBetaDetail?.data),
+    hasBetaDetail: Boolean(
+      build.relationships?.buildBetaDetail?.data || detail,
+    ),
     externalState: detail?.attributes?.externalBuildState ?? null,
     internalState: detail?.attributes?.internalBuildState ?? null,
     groupIds: groups.map((group) => group.id),
