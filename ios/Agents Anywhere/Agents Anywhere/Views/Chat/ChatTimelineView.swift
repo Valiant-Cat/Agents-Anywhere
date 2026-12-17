@@ -201,45 +201,14 @@ struct ChatTimelineView: View {
                 scrolling.settleUserScroll()
             }
             .task(id: olderLoadRequest) {
-                guard let request = olderLoadRequest else { return }
-                let previousBoundary = model.session.timeline.first?.orderSeq
-                let loaded = await model.session.loadOlder()
-                guard !Task.isCancelled, historyPosition?.id == request else { return }
-                guard model.session.isValid, loaded else {
-                    historyPosition = nil
-                    olderLoadRequest = nil
-                    return
-                }
-                let currentBoundary = model.session.timeline.first?.orderSeq
-                let madeProgress = previousBoundary.flatMap { previous in
-                    currentBoundary.map { $0 < previous }
-                } ?? false
-                historyPosition?.receivedPage(firstRowID: model.session.timeline.first { $0.value.isVisibleInChat }?.id)
-                olderPrefetch.pageLoaded(madeProgress: madeProgress)
+                await finishOlderLoad()
             }
             .task(id: HistorySettlement(id: historyPosition?.id, ready: historyPosition?.isReadyToFinish == true,
                 offset: historyPosition?.restoredOffset)) {
-                guard let request = historyPosition?.id, historyPosition?.isReadyToFinish == true else { return }
-                // Let the point correction reach native layout before releasing
-                // its target or ending the spinner. A new measurement restarts this.
-                do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
-                guard !Task.isCancelled, historyPosition?.id == request else { return }
-                if scrolling.navigationGeneration == request, historyPosition?.restoredOffset != nil {
-                    position.isPositionedByUser = true
-                }
-                historyPosition = nil; olderLoadRequest = nil
-                // Match Desktop's short-page fill: after the prepend has
-                // settled, ask for another page only if the reader is still
-                // within the trigger distance and the last page progressed.
-                prefetchOlderIfNeeded(viewport)
+                await finishHistorySettlement()
             }
             .task(id: latestLoadRequest) {
-                guard let generation = latestLoadRequest else { return }
-                await model.session.loadLatest()
-                guard !Task.isCancelled else { return }
-                // A drag during the fetch must not be undone when it finishes.
-                if scrolling.navigationGeneration == generation { scrolling.requestBottom() }
-                latestLoadRequest = nil
+                await finishLatestLoad()
             }
             if !keyboardIsVisible, scrolling.showsBottomButton() {
                 Button {
@@ -265,6 +234,46 @@ struct ChatTimelineView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardIsVisible = false
         }
+    }
+    private func finishOlderLoad() async {
+        guard let request = olderLoadRequest else { return }
+        let previousBoundary = model.session.timeline.first?.orderSeq
+        let loaded = await model.session.loadOlder()
+        guard !Task.isCancelled, historyPosition?.id == request else { return }
+        guard model.session.isValid, loaded else {
+            historyPosition = nil
+            olderLoadRequest = nil
+            return
+        }
+        let currentBoundary = model.session.timeline.first?.orderSeq
+        let madeProgress = previousBoundary.flatMap { previous in
+            currentBoundary.map { $0 < previous }
+        } ?? false
+        historyPosition?.receivedPage(firstRowID: model.session.timeline.first { $0.value.isVisibleInChat }?.id)
+        olderPrefetch.pageLoaded(madeProgress: madeProgress)
+    }
+    private func finishHistorySettlement() async {
+        guard let request = historyPosition?.id, historyPosition?.isReadyToFinish == true else { return }
+        // Let the point correction reach native layout before releasing its
+        // target or ending the spinner. A new measurement restarts this.
+        do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
+        guard !Task.isCancelled, historyPosition?.id == request else { return }
+        if scrolling.navigationGeneration == request, historyPosition?.restoredOffset != nil {
+            position.isPositionedByUser = true
+        }
+        historyPosition = nil
+        olderLoadRequest = nil
+        // Match Desktop's short-page fill after the prepend has settled.
+        prefetchOlderIfNeeded(viewport)
+    }
+    private func finishLatestLoad() async {
+        guard let generation = latestLoadRequest else { return }
+        await model.session.loadLatest()
+        guard !Task.isCancelled else { return }
+        // A drag during the fetch must not be undone when it finishes.
+        let stillOnSameNavigation: Bool = scrolling.navigationGeneration == generation
+        if stillOnSameNavigation { scrolling.requestBottom() }
+        latestLoadRequest = nil
     }
     private func prefetchOlderIfNeeded(_ candidate: TimelineViewport) {
         guard olderPrefetch.shouldBegin(in: candidate, canLoad: canAutoPrefetchOlder) else { return }
