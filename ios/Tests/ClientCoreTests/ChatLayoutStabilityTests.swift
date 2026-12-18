@@ -149,10 +149,10 @@ import Testing
         try present([
             try itemObject(id: "user", order: 1, text: "Hello", role: "user", sourceType: "userMessage"),
         ], in: chat)
-        try update(chat, status: .running)
         let pending = V2PendingMessage(id: "local", content: "Hello", attachmentIDs: [])
         chat.session.stage(pending)
         chat.timeline.synchronizePending(chat.session.pendingMessages)
+        try update(chat, status: .running)
         #expect(chat.timeline.pendingMessages.count == 1)
         #expect(!chat.showsAssistantTypingIndicator)
 
