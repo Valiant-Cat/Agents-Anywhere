@@ -147,7 +147,8 @@ import Testing
         let chat = makeChat()
         defer { chat.repository.reset() }
         try present([
-            try itemObject(id: "user", order: 1, text: "Hello", role: "user", sourceType: "userMessage"),
+            try itemObject(id: "earlier-user", order: 1, text: "Earlier", role: "user", sourceType: "userMessage"),
+            try itemObject(id: "earlier-reply", order: 2, text: "Earlier answer", role: "assistant"),
         ], in: chat)
         let pending = V2PendingMessage(id: "local", content: "Hello", attachmentIDs: [])
         chat.session.stage(pending)
@@ -157,6 +158,8 @@ import Testing
         #expect(!chat.showsAssistantTypingIndicator)
 
         pending.update(.accepted)
+        // The accepted bubble is already newer than the completed turn above,
+        // so waiting feedback must not wait for its server echo.
         #expect(chat.showsAssistantTypingIndicator)
 
         try update(chat, status: .idle)

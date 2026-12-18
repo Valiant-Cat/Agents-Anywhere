@@ -11,9 +11,8 @@ import Testing
         let command = state.begin(request)
         return try #require(command)
     }
-    private func visibility(_ state: inout TimelineScrollState, end: Bool, near: Bool? = nil) {
-        state.tailVisibilityChanged(.near, visible: near ?? end)
-        state.tailVisibilityChanged(.end, visible: end)
+    private func visibility(_ state: inout TimelineScrollState, end: Bool) {
+        state.tailVisibilityChanged(end)
     }
 
     private func openedAtBottom() throws -> TimelineScrollState {
@@ -35,23 +34,18 @@ import Testing
             state.geometryChanged(geometry)
             visibility(&state, end: true)
             #expect(!state.showsBottomButton())
-            visibility(&state, end: false, near: true)
-            #expect(!state.showsBottomButton())
             visibility(&state, end: false)
             #expect(state.showsBottomButton())
         }
     }
 
-    @Test func endMarkerWinsWhenVisibilityCallbacksArriveInDifferentOrders() {
+    @Test func endMarkerIsMeasuredByItsFirstVisibilityCallback() {
         var tail = TimelineTailVisibility()
         #expect(!tail.isMeasured)
-        tail.update(.end, visible: true)
-        tail.update(.near, visible: false)
-        #expect(tail.isMeasured && tail.isAtBottom && tail.isNearBottom)
-        tail.update(.end, visible: false)
-        #expect(!tail.isAtBottom && !tail.isNearBottom)
-        tail.update(.near, visible: true)
-        #expect(!tail.isAtBottom && tail.isNearBottom)
+        tail.update(visible: false)
+        #expect(tail.isMeasured && !tail.isAtBottom)
+        tail.update(visible: true)
+        #expect(tail.isMeasured && tail.isAtBottom)
     }
 
     @Test func openingStartsAtBottomWithoutAnimatingThroughTheTimeline() throws {
@@ -70,7 +64,7 @@ import Testing
         // existing following logic still corrects it.
         state.geometryChanged(viewport(offset: 1100, height: 2200))
         visibility(&state, end: false)
-        #expect(state.pendingBottomRequest != nil)
+        #expect(state.pendingBottomRequest != nil && state.showsBottomButton())
     }
 
     @Test func offsetCallbacksCannotRestartAnAnimationForUnchangedLayout() throws {
@@ -81,7 +75,7 @@ import Testing
         state.phaseChanged(.animating, viewport: viewport(offset: 1320, height: 2200))
         for offset in stride(from: 1325.0, through: 1515.0, by: 5) {
             state.geometryChanged(viewport(offset: offset, height: 2200))
-            #expect(state.pendingBottomRequest == nil && !state.showsBottomButton())
+            #expect(state.pendingBottomRequest == nil && state.showsBottomButton())
         }
         state.phaseChanged(.idle, viewport: viewport(offset: 1520, height: 2200))
         visibility(&state, end: true)
@@ -105,6 +99,24 @@ import Testing
         #expect(completedSecond && state.pendingBottomRequest == nil)
     }
 
+    @Test func bottomButtonStaysVisibleUntilTheTailActuallyReachesTheBottom() throws {
+        var state = try openedAtBottom()
+        visibility(&state, end: false)
+        for phase in [TimelineScrollState.Phase.tracking, .interacting, .decelerating, .animating, .idle] {
+            state.phaseChanged(phase, viewport: viewport(offset: 900))
+            #expect(state.showsBottomButton())
+        }
+
+        state.requestBottom()
+        let command = try nextCommand(&state)
+        #expect(state.showsBottomButton())
+        #expect(state.complete(command))
+        #expect(state.showsBottomButton())
+
+        visibility(&state, end: true)
+        #expect(!state.showsBottomButton())
+    }
+
     @Test func manualReadingSurvivesLateLayoutAndCannotSnapBackOnIdle() throws {
         var state = try openedAtBottom()
         state.phaseChanged(.tracking, viewport: viewport(offset: 1320))
@@ -120,21 +132,21 @@ import Testing
         #expect(state.pendingBottomRequest == nil && state.showsBottomButton())
         for phase in [TimelineScrollState.Phase.tracking, .interacting, .decelerating, .animating] {
             state.phaseChanged(phase, viewport: viewport(offset: 900))
-            #expect(!state.showsBottomButton())
+            #expect(state.showsBottomButton())
         }
     }
 
-    @Test func aManualArrivalResumesFollowingButTheWiderPillMarginDoesNot() throws {
+    @Test func onlyTheTrueEndMarkerResumesFollowingAfterAManualScroll() throws {
         for (arrived, expected) in [(true, TimelineScrollState.Mode.following), (false, .reading)] {
             var state = try openedAtBottom()
             visibility(&state, end: false)
             state.phaseChanged(.interacting, viewport: viewport(offset: 1000))
             state.phaseChanged(.idle, viewport: viewport(offset: 1100))
-            // Arrival can be reported after idle. Only the end marker, not
-            // the wider pill margin, may restore following after settlement.
-            visibility(&state, end: arrived, near: true)
+            // Arrival can be reported after idle. Only the true end marker may
+            // restore following after settlement.
+            visibility(&state, end: arrived)
             state.settleUserScroll()
-            #expect(state.mode == expected && !state.showsBottomButton())
+            #expect(state.mode == expected && state.showsBottomButton() == (expected == .reading))
             state.geometryChanged(viewport(offset: 1100, height: 2200))
             visibility(&state, end: false)
             #expect((state.pendingBottomRequest != nil) == (expected == .following))
@@ -149,11 +161,12 @@ import Testing
         state.requestBottom()
         let command = try nextCommand(&state)
         state.phaseChanged(.idle, viewport: viewport(offset: 850))
-        #expect(state.returningToBottom && state.activeCommand == command)
+        #expect(state.returningToBottom && state.activeCommand == command && state.showsBottomButton())
         state.phaseChanged(.animating, viewport: viewport(offset: 1000))
+        #expect(state.showsBottomButton())
         let began = state.phaseChanged(.interacting, viewport: viewport(offset: 1000))
         let completed = state.complete(command)
-        #expect(began && !completed && state.pendingBottomRequest == nil)
+        #expect(began && !completed && state.pendingBottomRequest == nil && state.showsBottomButton())
         state.phaseChanged(.idle, viewport: viewport(offset: 800))
         #expect(state.mode == .reading && state.showsBottomButton())
     }
@@ -164,12 +177,13 @@ import Testing
             state.phaseChanged(.tracking, viewport: viewport(offset: 1320))
             state.phaseChanged(.interacting, viewport: viewport(offset: offset))
             visibility(&state, end: false)
-            #expect(!state.showsBottomButton())
+            #expect(state.showsBottomButton())
             state.phaseChanged(.idle, viewport: viewport(offset: offset))
             state.settleUserScroll()
             #expect(state.showsBottomButton() && state.pendingBottomRequest == nil)
             state.requestBottom()
             let command = try nextCommand(&state)
+            #expect(state.showsBottomButton())
             state.phaseChanged(.animating, viewport: viewport(offset: offset))
             visibility(&state, end: true)
             state.phaseChanged(.idle, viewport: viewport(offset: 1320))
@@ -226,6 +240,7 @@ import Testing
             state.setNavigationSuspended(false)
             state.phaseChanged(.idle, viewport: viewport(offset: 1320, height: 2250))
             #expect((state.pendingBottomRequest == nil) == reading)
+            #expect(state.showsBottomButton())
         }
     }
 

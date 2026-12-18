@@ -127,8 +127,12 @@ final class SessionChatModel {
         default:
             isAwaitingReply = false
         }
-        guard isAwaitingReply,
-              let lastUserIndex = timeline.rows.lastIndex(where: {
+        guard isAwaitingReply else { return false }
+        // Accepted local bubbles are newer than every presented timeline row.
+        // Show the wait immediately instead of waiting for the server echo to
+        // place the user message into the timeline.
+        if hasWaitingPending { return true }
+        guard let lastUserIndex = timeline.rows.lastIndex(where: {
                   $0.value.type == .message && $0.value.role == .user
               }) else { return false }
         return !timeline.rows[(lastUserIndex + 1)...].contains {

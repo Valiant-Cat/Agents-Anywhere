@@ -24,8 +24,6 @@ struct ChatTimelineView: View {
     @State private var latestPromptVisible = false
     @State private var latestLoadRequest: Int?
     @State private var nativePhase = TimelineScrollState.Phase.idle
-    /// The return pill would sit on top of the keyboard while typing.
-    @State private var keyboardIsVisible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sidebarDrawerIsTransitioning) private var sidebarIsTransitioning
     @Environment(\.sidebarDrawerObscuresDetail) private var sidebarObscuresDetail
@@ -61,7 +59,7 @@ struct ChatTimelineView: View {
                     onHistoryLayout: historyDidLayOut,
                     onPromptVisibility: { latestPromptVisible = $0 },
                     onOlderPromptVisibility: { olderPromptVisible = $0 },
-                    onTailVisibility: { region, visible in scrolling.tailVisibilityChanged(region, visible: visible) })
+                    onTailVisibility: { visible in scrolling.tailVisibilityChanged(visible) })
                     .equatable()
                     .background { ChatPageScrollEdge() }
                     .dismissComposerOnTimelineTap(model.session.composer)
@@ -210,7 +208,7 @@ struct ChatTimelineView: View {
             .task(id: latestLoadRequest) {
                 await finishLatestLoad()
             }
-            if !keyboardIsVisible, scrolling.showsBottomButton() {
+            if scrolling.showsBottomButton() {
                 Button {
                     latestPull.cancel(); olderPull.cancel()
                     historyPosition?.cancelRestoration()
@@ -228,12 +226,6 @@ struct ChatTimelineView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .traceChatLayout("timeline-viewport")
         .onDisappear { viewportUpdates.cancel(); historyUpdates.cancel() }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardIsVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardIsVisible = false
-        }
     }
     private func finishOlderLoad() async {
         guard let request = olderLoadRequest else { return }
@@ -384,7 +376,7 @@ private struct ChatTimelineContent: View, Equatable {
     let onHistoryLayout: (TimelineHistoryLayout) -> Void
     let onPromptVisibility: (Bool) -> Void
     let onOlderPromptVisibility: (Bool) -> Void
-    let onTailVisibility: (TimelineTailVisibility.Region, Bool) -> Void
+    let onTailVisibility: (Bool) -> Void
     @State private var planReader: V2PlanDocument?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -481,19 +473,14 @@ private struct ChatTimelineContent: View, Equatable {
                 .disabled(model.session.isLoadingHistory || isLoadingLatest || isLoadingOlder)
                 .onScrollVisibilityChange { onPromptVisibility($0) }
             }
-            // Constant breathing room and scroll probes. Typing feedback above
-            // owns the waiting state; this tail only keeps the last row clear.
+            // Constant breathing room and the bottom probe. Typing feedback above
+            // owns the waiting state; the pill tracks this true end marker.
             Color.clear
                 .frame(height: 32)
                 .traceChatLayout("tail-spacer")
                 .overlay(alignment: .bottom) {
-                    Color.clear.frame(height: 96)
-                        .onScrollVisibilityChange(threshold: 0.01) { onTailVisibility(.near, $0) }
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-                .overlay(alignment: .bottom) {
                     Color.clear.frame(height: 2)
-                        .onScrollVisibilityChange(threshold: 0.5) { onTailVisibility(.end, $0) }
+                        .onScrollVisibilityChange(threshold: 0.5) { onTailVisibility($0) }
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .id("tail")

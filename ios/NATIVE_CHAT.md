@@ -113,15 +113,15 @@ Semantic error and availability colors remain separate from the primary color.
   from releasing a newer target. Layout changes are
   coalesced for 24 ms, and offset callbacks cannot reissue the same target. The
   batched token presentation and spring scroll animation remain independent.
-- Two native visibility probes overlap the existing tail spacer. The 2-point end
-  marker decides arrival; the 96-point region hides the small borderless “到底部”
-  pill before the reader reaches the exact end. The end marker wins if callbacks
-  arrive in different orders. Content-size/inset arithmetic cannot override an
-  actually visible tail. Explicit opening does not wait for an offscreen marker
-  to become visible before issuing its first scroll. The pill stays centered
-  above the footer and hides during tracking,
-  dragging, deceleration and programmatic scrolling. An interrupted request that
-  did not reach its target leaves the pill available instead of endlessly retrying.
+- One native visibility probe overlaps the existing tail spacer. The 2-point end
+  marker decides both arrival and the visibility of the small borderless “到底部”
+  pill. Content-size/inset arithmetic cannot override an actually visible tail.
+  Explicit opening does not wait for an offscreen marker to become visible before
+  issuing its first scroll. The pill stays centered above the footer and remains
+  visible throughout tracking, dragging, deceleration and programmatic scrolling
+  whenever the marker is offscreen; it hides only after the reader actually
+  reaches the bottom. An interrupted request that did not reach its target leaves
+  the pill available instead of endlessly retrying.
 - A new vertical gesture cancels automatic navigation immediately. After idle,
   a 64 ms settlement reconciles native phase and visibility callbacks before
   granting auto-follow; stopping nearby remains reading mode. This never holds
@@ -254,10 +254,11 @@ Semantic error and availability colors remain separate from the primary color.
   tail stays as invisible scroll breathing room and visibility geometry.
   Message delivery stays on the leading edge of the user bubble only while the
   request is sending or definitively rejected. Once the server accepts it, the
-  bubble looks sent and a three-dot waiting animation appears after the latest
-  user turn until assistant text, reasoning or tool activity arrives; there is
-  no separate pending-confirmation icon or sending/running footer above the
-  composer. Tapping timeline
+  bubble looks sent and a three-dot waiting animation appears immediately after
+  the latest user turn without waiting for the server echo to enter the timeline;
+  it stays until assistant text, reasoning or tool activity arrives. There is no
+  separate pending-confirmation icon or sending/running footer above the composer.
+  Tapping timeline
   text or tool-call controls dismisses the composer keyboard without blocking
   their actions or scrolling; changing takeover also finishes editing first.
   The timeline and dock are siblings in the page's vertical layout, so composer
@@ -771,10 +772,11 @@ keyboard layout and real mobile-network behavior still need manual validation:
     an invalid/expired callback and starting login again. Inspect the native
     header edge effect over long titles and bright content in both appearances.
 11. Reach the actual bottom with and without the keyboard/approval dock; the
-    return pill should hide near the bottom and while scrolling. Stop farther up
-    and verify it returns without snapping back. Approach the top and confirm the
-    next older page starts loading before the top prompt becomes visible, without
-    changing the reading position or loading multiple pages in a loop. At each
+    return pill should stay visible while scrolling and hide only at the bottom.
+    Stop farther up and verify it returns without snapping back. Approach the
+    top and confirm the next older page starts loading before the top prompt
+    becomes visible, without changing the reading position or loading multiple
+    pages in a loop. At each
     history edge, release a fresh pull to load one page; scroll during loading
     to cancel restoration.
 12. Open the sidebar during running, approval and idle-unread states. Open an

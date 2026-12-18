@@ -75,8 +75,8 @@ nonisolated struct TimelineScrollState: Equatable {
 
     mutating func geometryChanged(_ next: TimelineViewport) { viewport = next }
 
-    mutating func tailVisibilityChanged(_ region: TimelineTailVisibility.Region, visible: Bool) {
-        tail.update(region, visible: visible)
+    mutating func tailVisibilityChanged(_ visible: Bool) {
+        tail.update(visible: visible)
     }
 
     /// Phase and visibility callbacks can arrive in either order. Keep a manual
@@ -133,8 +133,7 @@ nonisolated struct TimelineScrollState: Equatable {
     }
 
     func showsBottomButton() -> Bool {
-        hasOpened && !navigationIsSuspended && phase == .idle && tail.isMeasured
-            && !tail.isNearBottom && activeCommand == nil && pendingBottomRequest == nil
+        hasOpened && !navigationIsSuspended && tail.isMeasured && !tail.isAtBottom
     }
 
     private mutating func invalidateNavigation() {
@@ -144,20 +143,14 @@ nonisolated struct TimelineScrollState: Equatable {
     }
 }
 
-/// Two probes overlap the existing tail spacer. The larger region provides the
-/// return pill's 96-point margin; only the end marker grants automatic following.
+/// The end marker owns both arrival detection and return-pill visibility, so the
+/// pill remains stable through gestures, inertia and programmatic scrolling.
 nonisolated struct TimelineTailVisibility: Equatable {
-    enum Region { case near, end }
-    private var near: Bool?
     private var end: Bool?
-    var isMeasured: Bool { near != nil && end != nil }
+    var isMeasured: Bool { end != nil }
     var isAtBottom: Bool { end == true }
-    var isNearBottom: Bool { isAtBottom || near != false }
 
-    mutating func update(_ region: Region, visible: Bool) {
-        switch region {
-        case .near: near = visible
-        case .end: end = visible
-        }
+    mutating func update(visible: Bool) {
+        end = visible
     }
 }
