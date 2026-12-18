@@ -8,13 +8,25 @@
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
 
-### iOS
-
-- 修复 iOS 消息发送成功后，助手三点等待动画在服务端回显交接期间短暂消失又重新出现的问题。
-
 ### 会话创建与消息交付
 
 - 修复在 Codex Desktop 中刚聊过的会话从手机继续发送时，因桌面端仍在接管过程中被误报为 IPC owner 不可用的问题。
+
+## 2.2.0.26（2026-12-19）
+
+[iOS TestFlight 发布说明](docs/releases/2.2.0.26.md)
+
+### iOS
+
+- 修复 iOS 消息发送成功后，助手三点等待动画在服务端回显交接期间短暂消失又重新出现的问题。（[037c89d1](https://github.com/Valiant-Cat/Agents-Anywhere/commit/037c89d1)）
+
+## 2.2.0.25（2026-12-18）
+
+[iOS TestFlight 发布说明](docs/releases/2.2.0.25.md)
+
+### iOS
+
+- 修复 iOS 在跟随最新消息时展开输入法或输入区，聊天记录仍要等键盘动画结束后才上移的问题；现在聊天记录会随可用高度变化直接同步移动。（[7dd9f425](https://github.com/Valiant-Cat/Agents-Anywhere/commit/7dd9f425)）
 
 ## 2.2.0.24（2026-12-18）
 
@@ -26,14 +38,6 @@
 - iOS 用户消息在服务器接受、发送指示消失后立即显示助手位置的三点等待动画，不再等待服务端消息回显进入时间线；收到助手内容后自动隐藏，用户气泡旁不再额外显示待确认状态，输入框上方也不再显示重复的任务处理状态条。（[5f25294b](https://github.com/Valiant-Cat/Agents-Anywhere/commit/5f25294b)、[a0715644](https://github.com/Valiant-Cat/Agents-Anywhere/commit/a0715644)、[7c7d4a54](https://github.com/Valiant-Cat/Agents-Anywhere/commit/7c7d4a54)）
 - iOS 聊天记录停留在非底部时，“到底部”按钮会在上滑、下拉、惯性滚动和自动回到底部期间持续显示，只有真正到达底部后才隐藏。（[7c7d4a54](https://github.com/Valiant-Cat/Agents-Anywhere/commit/7c7d4a54)）
 - 修复 iOS 展开输入法或输入区时聊天记录要等键盘动画结束后才上移的问题；停留在底部时，聊天记录会随键盘直接同步上移，“到底部”按钮不再短暂闪现。（[be518ac7](https://github.com/Valiant-Cat/Agents-Anywhere/commit/be518ac7)）
-
-## 2.2.0.25（2026-12-18）
-
-[iOS TestFlight 发布说明](docs/releases/2.2.0.25.md)
-
-### iOS
-
-- 修复 iOS 在跟随最新消息时展开输入法或输入区，聊天记录仍要等键盘动画结束后才上移的问题；现在聊天记录会随可用高度变化直接同步移动。（[7dd9f425](https://github.com/Valiant-Cat/Agents-Anywhere/commit/7dd9f425)）
 
 ## 2.2.0.23（2026-12-17）
 
