@@ -11,7 +11,7 @@ struct ChatTimelineView: View {
     @State private var historyLayout: TimelineHistoryLayout?
     @State private var historyPosition: TimelineHistoryPosition?
     @State private var hasRequestedOlder = false
-    @State private var position = ScrollPosition()
+    @State private var position = ScrollPosition(edge: .bottom)
     @State private var scrolling = TimelineScrollState()
     @State private var viewportSample = ChatViewportSample()
     @State private var viewportUpdates = ChatLayoutUpdate<TimelineViewport>()
@@ -69,9 +69,9 @@ struct ChatTimelineView: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // Chat opens on the newest record. Keep short conversations at the
-            // top and preserve the reader's offset when content sizes change,
-            // but never flash the oldest row and animate through the timeline.
+            // Chat opens on the newest record. Following keeps a native bottom
+            // edge across keyboard and container resizes; reading falls back
+            // to the top size-change anchor so visible history stays in place.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
             .defaultScrollAnchor(.top, for: .sizeChanges)
@@ -159,6 +159,7 @@ struct ChatTimelineView: View {
                     if let historyLayout { historyDidLayOut(historyLayout) }
                     prefetchOlderIfNeeded(viewport)
                 }
+                alignBottomPosition()
             }
             .onChange(of: model.session.pendingMessages.last?.id) { _, id in
                 if model.isOpeningReady, id != nil && !hasInteractions { scrolling.requestBottom() }
@@ -168,10 +169,12 @@ struct ChatTimelineView: View {
             }
             .onChange(of: hasInteractions, initial: true) { _, presented in
                 scrolling.setInteractionPresented(presented)
+                alignBottomPosition()
             }
             .onChange(of: model.isOpeningReady, initial: true) { _, ready in
                 if ready {
                     scrolling.open(interactionPresented: hasInteractions)
+                    alignBottomPosition()
                     prefetchOlderIfNeeded(viewport)
                 }
             }
@@ -197,6 +200,7 @@ struct ChatTimelineView: View {
                 do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
                 guard !Task.isCancelled else { return }
                 scrolling.settleUserScroll()
+                alignBottomPosition()
             }
             .task(id: olderLoadRequest) {
                 await finishOlderLoad()
@@ -299,7 +303,17 @@ struct ChatTimelineView: View {
             // or as soon as a gesture/drawer/approval cancels the command.
             position.scrollTo(edge: .bottom)
         } completion: {
-            if scrolling.complete(command) { releaseScrollPosition() }
+            if scrolling.complete(command) { alignBottomPosition() }
+        }
+    }
+    private func alignBottomPosition() {
+        if scrolling.keepsBottomPosition {
+            guard position.edge != .bottom else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { position.scrollTo(edge: .bottom) }
+        } else if scrolling.hasOpened && (navigationIsSuspended || !scrolling.returningToBottom) {
+            releaseScrollPosition()
         }
     }
     private func releaseScrollPosition() {

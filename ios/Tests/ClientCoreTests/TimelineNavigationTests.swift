@@ -67,6 +67,46 @@ import Testing
         #expect(state.pendingBottomRequest != nil && state.showsBottomButton())
     }
 
+    @Test func followingKeepsNativeBottomEdgeUntilTheReaderTakesOver() throws {
+        var state = TimelineScrollState()
+        #expect(!state.keepsBottomPosition)
+        state.geometryChanged(viewport(offset: 1320))
+        visibility(&state, end: true)
+        state.open()
+        #expect(state.keepsBottomPosition)
+
+        state.phaseChanged(.tracking, viewport: viewport(offset: 1320))
+        #expect(!state.keepsBottomPosition)
+        state.phaseChanged(.interacting, viewport: viewport(offset: 1100))
+        visibility(&state, end: false)
+        state.phaseChanged(.idle, viewport: viewport(offset: 1100))
+        state.settleUserScroll()
+        #expect(!state.keepsBottomPosition)
+
+        visibility(&state, end: true)
+        state.phaseChanged(.tracking, viewport: viewport(offset: 1320))
+        state.phaseChanged(.idle, viewport: viewport(offset: 1320))
+        state.settleUserScroll()
+        #expect(state.keepsBottomPosition)
+
+        state.setNavigationSuspended(true)
+        #expect(!state.keepsBottomPosition)
+        state.setNavigationSuspended(false)
+        #expect(state.keepsBottomPosition)
+
+        state.browseHistory()
+        #expect(!state.keepsBottomPosition)
+        state.requestBottom()
+        #expect(!state.keepsBottomPosition)
+        let command = try nextCommand(&state)
+        let completed = state.complete(command)
+        #expect(completed)
+        #expect(state.keepsBottomPosition)
+
+        state.setInteractionPresented(true)
+        #expect(!state.keepsBottomPosition)
+    }
+
     @Test func offsetCallbacksCannotRestartAnAnimationForUnchangedLayout() throws {
         var state = try openedAtBottom()
         state.geometryChanged(viewport(offset: 1320, height: 2200))

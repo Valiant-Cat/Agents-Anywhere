@@ -31,6 +31,9 @@ nonisolated struct TimelineScrollState: Equatable {
 
     var userIsScrolling: Bool { [.tracking, .interacting, .decelerating].contains(phase) }
     var returningToBottom: Bool { mode == .returning }
+    var keepsBottomPosition: Bool {
+        hasOpened && !navigationIsSuspended && mode == .following
+    }
     var needsUserScrollSettlement: Bool {
         awaitsUserScrollSettlement && phase == .idle && tail.isMeasured && !navigationIsSuspended
     }

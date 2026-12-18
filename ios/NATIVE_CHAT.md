@@ -98,20 +98,26 @@ Semantic error and availability colors remain separate from the primary color.
   Opening reveals the window when the initial projection is ready, with the
   scroll view's initial offset anchored directly to the native bottom edge. It
   therefore neither pages backward to find a user message nor animates through
-  the timeline from the oldest row. Later following corrections still request
-  the bottom edge through `TimelineScrollState`. The batch presentation clock
-  does not wait for scroll/layout acknowledgements; there is no frozen opening
-  snapshot or positioning retry loop. Cold-open network failures still offer
-  Retry, while cached history stays readable.
+  the timeline from the oldest row. While following, the scroll view keeps a
+  native bottom edge target so keyboard, composer and container size changes
+  move the timeline in the same layout pass instead of waiting for a later
+  animated correction. Later following corrections still request the bottom
+  edge through `TimelineScrollState`. The batch presentation clock does not
+  wait for scroll/layout acknowledgements; there is no frozen opening snapshot
+  or positioning retry loop. Cold-open network failures still offer Retry,
+  while cached history stays readable.
 - `TimelineScrollState` owns three navigation modes: reading, following and
   returning. Opening starts in following (or reading with an existing
   interaction) without a return animation; later layout corrections, sending,
   accepted responses and the bottom pill all request the same return operation.
   SwiftUI resolves the bottom edge in its own inset
-  coordinate system; completion releases the target so it cannot keep pulling
-  later manual reading back down. Command IDs stop interrupted/old completions
-  from releasing a newer target. Layout changes are
-  coalesced for 24 ms, and offset callbacks cannot reissue the same target. The
+  coordinate system. A new gesture, drawer transition, explicit history load or
+  interaction releases the persistent edge before manual reading starts;
+  completing a return re-engages it only when the timeline returns to following.
+  Command IDs stop interrupted/old completions from releasing a newer target.
+  Reading mode retains the top size-change anchor so the visible history stays
+  in place when the container resizes. Layout changes are coalesced for 24 ms,
+  and offset callbacks cannot reissue the same target. The
   batched token presentation and spring scroll animation remain independent.
 - One native visibility probe overlaps the existing tail spacer. The 2-point end
   marker decides both arrival and the visibility of the small borderless “到底部”
