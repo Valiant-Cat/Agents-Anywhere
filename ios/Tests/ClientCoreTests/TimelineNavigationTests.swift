@@ -110,7 +110,8 @@ import Testing
         state.requestBottom()
         let command = try nextCommand(&state)
         #expect(state.showsBottomButton())
-        #expect(state.complete(command))
+        let completed = state.complete(command)
+        #expect(completed)
         #expect(state.showsBottomButton())
 
         visibility(&state, end: true)
