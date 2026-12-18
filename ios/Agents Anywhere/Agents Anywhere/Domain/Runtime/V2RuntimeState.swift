@@ -162,7 +162,8 @@ nonisolated struct V2RuntimeError: Codable, Hashable, LocalizedError {
     var errorDescription: String? { RuntimeErrorText.text(code: code, fallback: message) }
 }
 
-nonisolated struct V2RuntimeSelectionUpdateRequest: Encodable, Hashable {
+// Encodable-only avoids a Swift 6.3 compiler crash while synthesizing Hashable.
+nonisolated struct V2RuntimeSelectionUpdateRequest: Encodable {
     let selections: [V2RuntimeSelectionScope: V2SelectionID?]
 
     enum CodingKeys: String, CodingKey {
