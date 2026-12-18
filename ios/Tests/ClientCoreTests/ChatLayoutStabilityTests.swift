@@ -143,7 +143,7 @@ import Testing
         #expect(!chat.showsAssistantTypingIndicator)
     }
 
-    @Test func pendingBubbleSuppressesAssistantTypingIndicator() throws {
+    @Test func sendingBubbleSuppressesTypingUntilServerAcceptsMessage() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
         try present([
@@ -155,8 +155,15 @@ import Testing
         chat.timeline.synchronizePending(chat.session.pendingMessages)
         #expect(chat.timeline.pendingMessages.count == 1)
         #expect(!chat.showsAssistantTypingIndicator)
+
         pending.update(.accepted)
-        #expect(!chat.showsAssistantTypingIndicator)
+        #expect(chat.showsAssistantTypingIndicator)
+
+        try update(chat, status: .idle)
+        #expect(chat.showsAssistantTypingIndicator)
+
+        pending.update(.uncertain(V2ClientFailure(kind: .transient, message: "Timed out")))
+        #expect(chat.showsAssistantTypingIndicator)
     }
 
     @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {

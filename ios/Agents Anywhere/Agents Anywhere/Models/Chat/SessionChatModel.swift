@@ -97,26 +97,33 @@ final class SessionChatModel {
         guard let meta = session.metadata else { return false }
         return (meta.runtimeType ?? meta.runtime) == "dsh"
     }
-    /// The assistant-side typing indicator represents runtime work, not message
-    /// delivery. It appears after a confirmed user turn only while no assistant
-    /// content or tool activity has arrived, and hides as soon as one does.
+    /// The assistant-side typing indicator represents runtime work and the
+    /// short interval after the server accepts a message but before its echo
+    /// reaches the timeline. A sending or rejected local bubble owns its own
+    /// state; accepted bubbles look sent and let this indicator carry the wait.
     var showsAssistantTypingIndicator: Bool {
         guard !session.isLocalCreation, !session.hasNewerItems, connectorOnline,
               session.connection == .connected, session.runtime.isFresh,
               !session.pendingMessages.contains(where: { pending in
                   switch pending.delivery {
-                  case .sending, .accepted, .uncertain: return true
-                  case .confirmed, .queued, .rejected: return false
+                  case .sending, .rejected: return true
+                  case .accepted, .confirmed, .queued, .uncertain: return false
                   }
               }),
               let status = session.runtime.state?.status else { return false }
 
+        let hasWaitingPending = session.pendingMessages.contains { pending in
+            switch pending.delivery {
+            case .accepted, .uncertain: return true
+            case .sending, .confirmed, .queued, .rejected: return false
+            }
+        }
         let isAwaitingReply: Bool
         switch status {
         case .running, .pending, .waiting:
             isAwaitingReply = true
-        case .idle:
-            isAwaitingReply = session.awaitingReplyID != nil
+        case .idle, .unknown:
+            isAwaitingReply = session.awaitingReplyID != nil || hasWaitingPending
         default:
             isAwaitingReply = false
         }

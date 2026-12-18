@@ -252,10 +252,12 @@ Semantic error and availability colors remain separate from the primary color.
   take precedence over cached runtime status; malformed data remains an error
   toast rather than being mislabeled as offline. The existing 32-point timeline
   tail stays as invisible scroll breathing room and visibility geometry.
-  Message delivery stays on the leading edge of the user bubble. Once that
-  message is confirmed, a three-dot waiting animation appears after the latest
+  Message delivery stays on the leading edge of the user bubble only while the
+  request is sending or definitively rejected. Once the server accepts it, the
+  bubble looks sent and a three-dot waiting animation appears after the latest
   user turn until assistant text, reasoning or tool activity arrives; there is
-  no separate sending or running footer above the composer. Tapping timeline
+  no separate pending-confirmation icon or sending/running footer above the
+  composer. Tapping timeline
   text or tool-call controls dismisses the composer keyboard without blocking
   their actions or scrolling; changing takeover also finishes editing first.
   The timeline and dock are siblings in the page's vertical layout, so composer
