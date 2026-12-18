@@ -132,6 +132,19 @@ final class SessionChatModel {
         // Show the wait immediately instead of waiting for the server echo to
         // place the user message into the timeline.
         if hasWaitingPending { return true }
+        // The session projection can receive a user echo before the buffered
+        // presentation publishes that row. Keep the wait visible during this
+        // handoff instead of falling back to the previous completed turn.
+        let projectedUserOrder = session.timeline.last(where: {
+            $0.value.isVisibleInChat && $0.value.type == .message && $0.value.role == .user
+        })?.value.orderSeq
+        let presentedUserOrder = timeline.rows.last(where: {
+            $0.value.type == .message && $0.value.role == .user
+        })?.value.orderSeq
+        if timeline.hasPresentedSnapshot, let projectedUserOrder,
+           projectedUserOrder > (presentedUserOrder ?? Int.min) {
+            return true
+        }
         guard let lastUserIndex = timeline.rows.lastIndex(where: {
                   $0.value.type == .message && $0.value.role == .user
               }) else { return false }

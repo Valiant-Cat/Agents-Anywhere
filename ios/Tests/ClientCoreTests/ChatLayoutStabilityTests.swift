@@ -169,6 +169,47 @@ import Testing
         #expect(chat.showsAssistantTypingIndicator)
     }
 
+    @Test func acceptedEchoHandoffDoesNotBlinkTypingBeforeRowsPublish() throws {
+        let chat = makeChat()
+        defer { chat.repository.reset() }
+        let earlierUser = try itemObject(
+            id: "earlier-user", order: 1, text: "Earlier", role: "user", sourceType: "userMessage"
+        )
+        let earlierReply = try itemObject(
+            id: "earlier-reply", order: 2, text: "Earlier answer", role: "assistant"
+        )
+        try present([earlierUser, earlierReply], in: chat)
+
+        let pending = V2PendingMessage(id: "local", content: "Hello", attachmentIDs: [])
+        chat.session.stage(pending)
+        chat.timeline.synchronizePending(chat.session.pendingMessages)
+        pending.update(.accepted)
+        try update(chat, status: .running)
+        #expect(chat.showsAssistantTypingIndicator)
+
+        let echo = try itemObject(
+            id: "echo", order: 3, text: "Hello", clientID: pending.id
+        )
+        try update(chat, status: .running, items: [earlierUser, earlierReply, echo])
+        // The authoritative projection has already replaced the local bubble,
+        // while the visible row batch still ends at the previous turn.
+        #expect(chat.session.pendingMessages.isEmpty)
+        #expect(chat.timeline.rows.last?.id == "earlier-reply")
+        #expect(chat.showsAssistantTypingIndicator)
+
+        try present([earlierUser, earlierReply, echo], in: chat)
+        #expect(chat.timeline.rows.last?.id == "echo")
+        #expect(chat.showsAssistantTypingIndicator)
+
+        let reply = try itemObject(
+            id: "reply", order: 4, text: "Answer", role: "assistant"
+        )
+        try update(chat, status: .running, items: [earlierUser, earlierReply, echo, reply])
+        #expect(chat.showsAssistantTypingIndicator)
+        try present([earlierUser, earlierReply, echo, reply], in: chat)
+        #expect(!chat.showsAssistantTypingIndicator)
+    }
+
     @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
