@@ -99,13 +99,14 @@ Semantic error and availability colors remain separate from the primary color.
   scroll view's initial offset anchored directly to the native bottom edge. It
   therefore neither pages backward to find a user message nor animates through
   the timeline from the oldest row. While following, the scroll view keeps a
-  native bottom edge target so keyboard, composer and container size changes
-  move the timeline in the same layout pass instead of waiting for a later
-  animated correction. Later following corrections still request the bottom
-  edge through `TimelineScrollState`. The batch presentation clock does not
-  wait for scroll/layout acknowledgements; there is no frozen opening snapshot
-  or positioning retry loop. Cold-open network failures still offer Retry,
-  while cached history stays readable.
+  native bottom edge target and switches the `sizeChanges` anchor to bottom so
+  keyboard, composer and container size changes move the timeline in the same
+  layout pass instead of waiting for a later animated correction. Reading mode
+  switches that size-change anchor back to top. Later following corrections
+  still request the bottom edge through `TimelineScrollState`. The batch
+  presentation clock does not wait for scroll/layout acknowledgements; there is
+  no frozen opening snapshot or positioning retry loop. Cold-open network
+  failures still offer Retry, while cached history stays readable.
 - `TimelineScrollState` owns three navigation modes: reading, following and
   returning. Opening starts in following (or reading with an existing
   interaction) without a return animation; later layout corrections, sending,

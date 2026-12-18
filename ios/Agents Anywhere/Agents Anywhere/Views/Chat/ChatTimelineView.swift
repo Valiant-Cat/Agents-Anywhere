@@ -69,12 +69,12 @@ struct ChatTimelineView: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // Chat opens on the newest record. Following keeps a native bottom
-            // edge across keyboard and container resizes; reading falls back
-            // to the top size-change anchor so visible history stays in place.
+            // Chat opens on the newest record. Following uses a bottom
+            // size-change anchor so keyboard and composer resizes move the
+            // timeline in the same layout pass; reading keeps the top anchor.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
-            .defaultScrollAnchor(.top, for: .sizeChanges)
+            .defaultScrollAnchor(scrolling.keepsBottomPosition ? .bottom : .top, for: .sizeChanges)
             .allowsHitTesting(model.isOpeningReady)
             .accessibilityHidden(!model.isOpeningReady)
             .onScrollPhaseChange { _, phase, context in
