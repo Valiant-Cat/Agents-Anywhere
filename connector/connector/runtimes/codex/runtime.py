@@ -641,14 +641,35 @@ class CodexRuntime(AgentRuntime):
             return None
         logger.info("codex ipc handed thread={} to the desktop app via deeplink", thread_id)
         deadline = asyncio.get_running_loop().time() + self.ipc_handoff_timeout_ms / 1000
-        try:
-            discovered = await controller.follower.follow(
-                thread_id, discovery_timeout_ms=self.ipc_handoff_timeout_ms
-            )
-        except Exception as exc:  # noqa: BLE001 - the window may still be resuming
-            logger.debug("codex ipc follow after handoff failed thread={} error={}", thread_id, exc)
-            return controller.attached_thread(thread_id)
-        return await self._ipc_thread_with_state(controller, discovered, deadline)
+        discovered: FollowedThread | None = None
+        while asyncio.get_running_loop().time() < deadline:
+            remaining = deadline - asyncio.get_running_loop().time()
+            try:
+                discovered = await controller.follower.follow(
+                    thread_id,
+                    discovery_timeout_ms=(
+                        self.ipc_handoff_timeout_ms
+                        if discovered is None
+                        else max(1, int(remaining * 1000))
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - the window may still be resuming
+                logger.debug(
+                    "codex ipc follow after handoff failed thread={} error={}", thread_id, exc
+                )
+                discovered = controller.attached_thread(thread_id)
+            if discovered is not None and discovered.status == "following":
+                thread = await self._ipc_thread_with_state(controller, discovered, deadline)
+                if thread is not None:
+                    return thread
+            if discovered is None or discovered.status != "no_owner":
+                return controller.attached_thread(thread_id)
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            # Desktop receives the deep link asynchronously. A transient
+            # no-client-found means it has not registered the thread yet.
+            await asyncio.sleep(min(0.1, deadline - asyncio.get_running_loop().time()))
+        return controller.attached_thread(thread_id)
 
     async def _execute_kill_chatgpt(
         self,

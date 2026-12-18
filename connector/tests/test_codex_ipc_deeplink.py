@@ -11,7 +11,11 @@ import pytest
 from connector.logging import logger
 from connector.runtime_protocol import RuntimeConfig
 from connector.runtime_protocol.host import RuntimeHostClient
-from connector.runtimes.codex.ipc import CodexIpcOwnerService, FollowedThread, IpcResponse
+from connector.runtimes.codex.ipc import (
+    CodexIpcOwnerService,
+    FollowedThread,
+    IpcResponse,
+)
 from connector.runtimes.codex.ipc import deeplink as ipc_deeplink
 from connector.runtimes.codex.runtime import CodexRuntime
 
@@ -237,6 +241,21 @@ def test_handoff_falls_back_to_sdk_when_owner_never_appears(monkeypatch: pytest.
             await runtime.start_turn("sess_1", THREAD, "hi")
         assert len(desktop.opened) == 1
         assert follower.follow_calls == [3000, 5000]
+
+    asyncio.run(run())
+
+
+def test_handoff_retries_until_desktop_registers_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop = _Desktop()
+    desktop.install(monkeypatch)
+
+    async def run() -> None:
+        follower = _Follower(["no_owner", "no_owner", "following"])
+        runtime = _runtime(follower, _Client())
+        result = await runtime.start_turn("sess_1", THREAD, "hi")
+        assert result.ok and result.result["transport"] == "ipc"
+        assert desktop.opened == [f"codex://threads/{THREAD}"]
+        assert len(follower.follow_calls) == 3
 
     asyncio.run(run())
 
