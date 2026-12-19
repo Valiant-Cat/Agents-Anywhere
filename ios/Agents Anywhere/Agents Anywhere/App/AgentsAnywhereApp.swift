@@ -8,6 +8,9 @@ struct AgentsAnywhereApp: App {
 
     init() {
         AppFontRegistry.registerBundledFonts()
+        #if canImport(UIKit)
+        KeyboardAnimation.install()
+        #endif
     }
 
     var body: some Scene {

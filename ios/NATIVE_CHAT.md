@@ -15,7 +15,11 @@ Semantic error and availability colors remain separate from the primary color.
 - The empty, unfocused composer is a pill with the same 48-point base height as
   the header controls and 32-point horizontal insets (eight points narrower on
   each side than before). Focus, any text (including whitespace), or attachments
-  expand it. A single `UITextView` survives the layout transition.
+  expand it. A single `UITextView` survives the layout transition. The stored
+  expanded flag changes only when that boolean changes, so each keystroke does
+  not invalidate the page root. Focus expansion and the timeline therefore
+  share one keyboard-timed layout transaction instead of animating separately
+  in the composer and then again in the page.
 - Return always enters a newline or participates in IME candidate selection.
   The send button and Command-Return share the same send path. Marked text blocks
   sending; the client does not force the Chinese input method to commit a guess.
@@ -103,7 +107,10 @@ Semantic error and availability colors remain separate from the primary color.
   keyboard, composer and container size changes move the timeline in the same
   layout pass instead of waiting for a later animated correction. Reading mode
   switches that size-change anchor back to top. Later following corrections
-  still request the bottom edge through `TimelineScrollState`. The batch
+  still request the bottom edge through `TimelineScrollState` only when content
+  actually grows beyond the last followed height. A viewport-only resize can
+  transiently hide the tail probe, but does not start a second spring animation.
+  The batch
   presentation clock does not wait for scroll/layout acknowledgements; there is
   no frozen opening snapshot or positioning retry loop. Cold-open network
   failures still offer Retry, while cached history stays readable.

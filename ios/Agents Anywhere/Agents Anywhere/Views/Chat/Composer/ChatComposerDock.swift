@@ -21,7 +21,6 @@ struct ChatComposerDock: View {
     let onSend: (String) async -> Void
     var onStop: () async -> Void = {}
     var onDraftChange: () -> Void = {}
-    var onExpansionChange: (Bool) -> Void = { _ in }
     var queueMode = false
     var alternativeDeliveries: [V2MessageDelivery] = []
     var onSendWith: (String, V2MessageDelivery) async -> Void = { _, _ in }
@@ -53,7 +52,6 @@ struct ChatComposerDock: View {
                 goalDraftActive: sessionChat?.goalMode == true,
                 onCancelGoalDraft: { sessionChat?.goalMode = false },
                 onDraftChange: onDraftChange,
-                onExpansionChange: onExpansionChange,
                 queueMode: queueMode, alternativeDeliveries: alternativeDeliveries,
                 onSendWith: { send($0) })
             if options.isPresented {

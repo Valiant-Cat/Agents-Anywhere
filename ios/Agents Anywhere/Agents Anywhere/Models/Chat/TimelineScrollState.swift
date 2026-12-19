@@ -28,6 +28,7 @@ nonisolated struct TimelineScrollState: Equatable {
     private var lastRequest: BottomRequest?
     private var commandID = 0
     private var awaitsUserScrollSettlement = false
+    private var followedContentHeight: CGFloat?
 
     var userIsScrolling: Bool { [.tracking, .interacting, .decelerating].contains(phase) }
     var returningToBottom: Bool { mode == .returning }
@@ -46,6 +47,7 @@ nonisolated struct TimelineScrollState: Equatable {
         // must not request an animated return through every row; layout changes
         // after this still correlate through pendingBottomRequest when needed.
         mode = interactionPresented ? .reading : .following
+        followedContentHeight = tail.isAtBottom ? viewport.contentHeight : nil
     }
 
     mutating func requestBottom() {
@@ -76,10 +78,21 @@ nonisolated struct TimelineScrollState: Equatable {
         lastRequest = nil
     }
 
-    mutating func geometryChanged(_ next: TimelineViewport) { viewport = next }
+    mutating func geometryChanged(_ next: TimelineViewport) {
+        // A visible tail means the native bottom anchor has handled any growth
+        // that arrived before this sample. Mark the previous height first so
+        // growth included in this sample still has to prove through visibility.
+        if mode == .following, tail.isAtBottom {
+            followedContentHeight = viewport.contentHeight
+        }
+        viewport = next
+    }
 
     mutating func tailVisibilityChanged(_ visible: Bool) {
         tail.update(visible: visible)
+        if visible, mode == .following || mode == .returning {
+            followedContentHeight = viewport.contentHeight
+        }
     }
 
     /// Phase and visibility callbacks can arrive in either order. Keep a manual
@@ -102,6 +115,7 @@ nonisolated struct TimelineScrollState: Equatable {
         guard needsUserScrollSettlement, !returningToBottom else { return }
         awaitsUserScrollSettlement = false
         mode = tail.isAtBottom && !interactionIsPresented ? .following : .reading
+        followedContentHeight = mode == .following ? viewport.contentHeight : nil
     }
 
     var pendingBottomRequest: BottomRequest? {
@@ -109,6 +123,13 @@ nonisolated struct TimelineScrollState: Equatable {
               returningToBottom || tail.isMeasured,
               mode != .reading, !userIsScrolling || returningToBottom,
               !interactionIsPresented || returningToBottom else { return nil }
+        // Keyboard and composer changes only resize the viewport. The native
+        // bottom size-change anchor already moves those frames; a transient
+        // tail measurement must not start a second spring correction.
+        if mode == .following, !tail.isAtBottom,
+           let followedContentHeight, viewport.contentHeight <= followedContentHeight + 0.5 {
+            return nil
+        }
         // A return is issued once even for short content. Subsequent layout
         // changes only need correction when they actually move away from bottom.
         if tail.isAtBottom && (mode == .following || lastRequest != nil) { return nil }
@@ -131,7 +152,10 @@ nonisolated struct TimelineScrollState: Equatable {
     mutating func complete(_ command: BottomCommand) -> Bool {
         guard activeCommand == command else { return false }
         activeCommand = nil
-        if returningToBottom { mode = interactionIsPresented ? .reading : .following }
+        if returningToBottom {
+            mode = interactionIsPresented ? .reading : .following
+            followedContentHeight = mode == .following ? viewport.contentHeight : nil
+        }
         return true
     }
 

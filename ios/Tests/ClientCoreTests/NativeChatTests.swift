@@ -168,6 +168,12 @@ import Testing
         #expect(draft.canAttemptSend)
         draft.invalidate()
         #expect(!draft.isValid && draft.text.isEmpty)
+
+        var focusDraft = ComposerDraft()
+        focusDraft.isFocused = true
+        #expect(focusDraft.isExpanded)
+        focusDraft.isFocused = false
+        #expect(!focusDraft.isExpanded)
     }
 
     @Test func catalogRespectsTopLevelAvailabilityAndOpaqueModelReasoningIDs() throws {

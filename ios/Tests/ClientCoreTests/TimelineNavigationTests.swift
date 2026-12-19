@@ -107,6 +107,38 @@ import Testing
         #expect(!state.keepsBottomPosition)
     }
 
+    @Test func viewportResizeDoesNotIssueSecondBottomAnimation() throws {
+        var state = try openedAtBottom()
+
+        // Keyboard and composer layout changes alter the viewport height. The
+        // native bottom anchor owns that movement even if the tail probe
+        // reports a transient invisible sample.
+        state.geometryChanged(viewport(offset: 1320, height: 2000, container: 410))
+        visibility(&state, end: false)
+        #expect(state.keepsBottomPosition)
+        #expect(state.pendingBottomRequest == nil)
+
+        // Actual content growth still follows the newest row.
+        state.geometryChanged(viewport(offset: 1320, height: 2160, container: 410))
+        #expect(state.pendingBottomRequest != nil)
+    }
+
+    @Test func contentFollowedByNativeAnchorDoesNotPoisonALaterViewportResize() throws {
+        var state = try openedAtBottom()
+
+        // This growth is already followed by the native bottom anchor and
+        // never reports the tail as offscreen.
+        state.geometryChanged(viewport(offset: 1320, height: 2160))
+        #expect(state.pendingBottomRequest == nil)
+
+        // A later keyboard/composer resize must not treat the old growth as a
+        // fresh reason to animate back to the bottom.
+        state.geometryChanged(viewport(offset: 1320, height: 2160, container: 410))
+        visibility(&state, end: false)
+        #expect(state.keepsBottomPosition)
+        #expect(state.pendingBottomRequest == nil)
+    }
+
     @Test func offsetCallbacksCannotRestartAnAnimationForUnchangedLayout() throws {
         var state = try openedAtBottom()
         state.geometryChanged(viewport(offset: 1320, height: 2200))

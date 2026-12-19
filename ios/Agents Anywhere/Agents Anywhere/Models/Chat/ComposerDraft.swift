@@ -24,15 +24,20 @@ nonisolated struct ChatAttachment: Codable, Identifiable, Equatable {
 @MainActor @Observable
 final class ComposerDraft {
     private(set) var isValid = true
-    var text = ""
-    var attachments: [ChatAttachment] = []
-    var isFocused = false
+    private(set) var isExpanded = false
+    var text = "" { didSet { refreshExpansion() } }
+    var attachments: [ChatAttachment] = [] { didSet { refreshExpansion() } }
+    var isFocused = false { didSet { refreshExpansion() } }
     var isComposing = false
 
-    var isExpanded: Bool { isFocused || !text.isEmpty || !attachments.isEmpty }
     var hasSendableContent: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
     var canAttemptSend: Bool { !isComposing && hasSendableContent }
 
     func clear() { text = ""; attachments = []; isComposing = false }
     func invalidate() { clear(); isFocused = false; isValid = false }
+
+    private func refreshExpansion() {
+        let next = isFocused || !text.isEmpty || !attachments.isEmpty
+        if isExpanded != next { isExpanded = next }
+    }
 }

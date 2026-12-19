@@ -113,6 +113,7 @@ struct NewSessionView: View, Equatable {
                     }
                 )
             }
+            .animation(reduceMotion ? nil : KeyboardAnimation.current, value: model.draft.isExpanded)
         }
         .task { if let session = await model.resumeWorkflow() { onCreated(session) } }
         .task(id: model.workspace) { if model.prepared == nil { await model.prepareTarget() } }

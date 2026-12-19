@@ -23,8 +23,6 @@ struct SessionChatView: View, Equatable {
     @State private var confirmingNativeContinue = false
     @State private var hasStartedLoading = false
     @State private var takeoverBusy = false
-    @State private var composerExpanded: Bool
-    @State private var hasObservedComposerExpansion = false
     @State private var composerOptions = ComposerOptionsController()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -46,7 +44,6 @@ struct SessionChatView: View, Equatable {
         self.deviceName = deviceName
         fileService = services.workspaceFiles; detailService = services.sessionDetail
         self.onMenu = onMenu
-        _composerExpanded = State(initialValue: session.composer.isExpanded)
     }
     private var controls: ChatControlMetrics { .init(bodyLineHeight: bodyLineHeight) }
     private var session: V2SessionModel { model.session }
@@ -107,7 +104,7 @@ struct SessionChatView: View, Equatable {
                     )
                 }
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: composerExpanded)
+            .animation(reduceMotion ? nil : KeyboardAnimation.current, value: session.composer.isExpanded)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 4) {
                     // Metadata can arrive after history. Transient controls
@@ -257,7 +254,6 @@ struct SessionChatView: View, Equatable {
                 takeoverBusy: takeoverBusy, onTakeoverChange: { pendingTakeover = $0 },
                 onSend: model.send, onStop: model.interrupt,
                 onDraftChange: { model.repository.draftDidChange(sessionID: model.session.id) },
-                onExpansionChange: composerExpansionChanged,
                 queueMode: session.queueMode, alternativeDeliveries: model.alternativeDeliveries,
                 onSendWith: { await model.send($0, delivery: $1) })
                 .traceChatLayout("composer-dock")
@@ -281,17 +277,6 @@ struct SessionChatView: View, Equatable {
         guard !composerOptions.isApplying else { return }
         withAnimation(ComposerOptionsMetrics.animation(reduceMotion: reduceMotion)) {
             composerOptions.requestPicker(picker)
-        }
-    }
-
-    private func composerExpansionChanged(_ expanded: Bool) {
-        if !hasObservedComposerExpansion {
-            hasObservedComposerExpansion = true
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { composerExpanded = expanded }
-        } else {
-            composerExpanded = expanded
         }
     }
 
