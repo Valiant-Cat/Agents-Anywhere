@@ -143,6 +143,28 @@ import Testing
         #expect(!chat.showsAssistantTypingIndicator)
     }
 
+    @Test func activeTaskElapsedUsesLatestProjectedUserMessageWhileRunning() throws {
+        let chat = makeChat()
+        defer { chat.repository.reset() }
+        var earlierUser = try itemObject(
+            id: "earlier-user", order: 1, text: "Earlier", role: "user", sourceType: "userMessage"
+        )
+        earlierUser["createdAt"] = "2026-09-05T11:58:00Z"
+        var user = try itemObject(
+            id: "user", order: 2, text: "Question", role: "user", sourceType: "userMessage"
+        )
+        user["createdAt"] = "2026-09-05T12:00:00Z"
+        let reply = try itemObject(id: "reply", order: 3, text: "Answer", role: "assistant")
+
+        try present([earlierUser, user, reply], in: chat)
+        for status: V2RuntimeStatus in [.idle, .pending, .waiting] {
+            try update(chat, status: status)
+            #expect(chat.activeTaskStartedAt == nil)
+        }
+        try update(chat, status: .running)
+        #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:00:00Z"))
+    }
+
     @Test func sendingBubbleSuppressesTypingUntilServerAcceptsMessage() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }

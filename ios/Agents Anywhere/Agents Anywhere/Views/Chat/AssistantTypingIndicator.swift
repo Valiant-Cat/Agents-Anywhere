@@ -3,6 +3,7 @@ import SwiftUI
 /// Assistant-side waiting feedback. Message delivery remains on the user
 /// bubble while runtime work appears where the next reply will begin.
 struct AssistantTypingIndicator: View {
+    let startedAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var isVisible = true
@@ -13,19 +14,29 @@ struct AssistantTypingIndicator: View {
     var body: some View {
         TimelineView(
             .animation(
-                minimumInterval: 1.0 / 30,
-                paused: reduceMotion || !isVisible || !isRevealed || scenePhase != .active
+                minimumInterval: reduceMotion ? 1 : 1.0 / 30,
+                paused: !isVisible || !isRevealed || scenePhase != .active
+                    || (reduceMotion && startedAt == nil)
             )
         ) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: dotSize * 0.8) {
-                ForEach(0..<3, id: \.self) { index in
-                    let lift = reduceMotion ? 0 : bounce(time, index: index)
-                    Circle()
-                        .fill(.secondary)
-                        .frame(width: dotSize, height: dotSize)
-                        .opacity(reduceMotion ? 0.65 : 0.45 + 0.45 * Double(lift))
-                        .offset(y: -bounceHeight * lift)
+            HStack(spacing: 12) {
+                HStack(spacing: dotSize * 0.8) {
+                    ForEach(0..<3, id: \.self) { index in
+                        let lift = reduceMotion ? 0 : bounce(time, index: index)
+                        Circle()
+                            .fill(.secondary)
+                            .frame(width: dotSize, height: dotSize)
+                            .opacity(reduceMotion ? 0.65 : 0.45 + 0.45 * Double(lift))
+                            .offset(y: -bounceHeight * lift)
+                    }
+                }
+                if let startedAt {
+                    Text("\(String(localized: "用时")) \(elapsedClock(context.date.timeIntervalSince(startedAt)))")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                 }
             }
             .frame(minHeight: 28, alignment: .leading)
@@ -50,5 +61,15 @@ struct AssistantTypingIndicator: View {
             .truncatingRemainder(dividingBy: cycle)) / cycle
         guard phase >= 0, phase <= 0.42 else { return 0 }
         return CGFloat(sin(phase / 0.42 * .pi))
+    }
+
+    private func elapsedClock(_ interval: TimeInterval) -> String {
+        let total = max(0, Int(interval))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
     }
 }

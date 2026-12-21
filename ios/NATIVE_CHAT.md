@@ -270,7 +270,9 @@ Semantic error and availability colors remain separate from the primary color.
   request is sending or definitively rejected. Once the server accepts it, the
   bubble looks sent and a three-dot waiting animation appears immediately after
   the latest user turn without waiting for the server echo to enter the timeline;
-  it stays until assistant text, reasoning or tool activity arrives. There is no
+  while the Runtime reports running, a compact live elapsed clock follows the
+  dots from the latest projected user message timestamp. The indicator stays
+  until assistant text, reasoning or tool activity arrives. There is no
   separate pending-confirmation icon or sending/running footer above the composer.
   Tapping timeline
   text or tool-call controls dismisses the composer keyboard without blocking
