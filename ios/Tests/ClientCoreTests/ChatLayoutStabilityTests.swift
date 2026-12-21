@@ -155,13 +155,13 @@ import Testing
         )
         user["createdAt"] = "2026-09-05T12:00:00Z"
         let reply = try itemObject(id: "reply", order: 3, text: "Answer", role: "assistant")
+        let items = [earlierUser, user, reply]
 
-        try present([earlierUser, user, reply], in: chat)
         for status: V2RuntimeStatus in [.idle, .pending, .waiting] {
-            try update(chat, status: status)
+            try update(chat, status: status, items: items)
             #expect(chat.activeTaskStartedAt == nil)
         }
-        try update(chat, status: .running)
+        try update(chat, status: .running, items: items)
         #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:00:00Z"))
     }
 
