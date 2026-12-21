@@ -12,6 +12,14 @@
 
 - 修复在 Codex Desktop 中刚聊过的会话从手机继续发送时，因桌面端仍在接管过程中被误报为 IPC owner 不可用的问题。
 
+## 2.2.0.28（2026-12-21）
+
+[iOS TestFlight 发布说明](docs/releases/2.2.0.28.md)
+
+### iOS
+
+- iOS 会话运行时的实时用时跟随在会话底部三点等待动画旁显示，和桌面端一样从当前用户消息开始计时。（[8f32c46d](https://github.com/Valiant-Cat/Agents-Anywhere/commit/8f32c46d)）
+
 ## 2.2.0.27（2026-12-19）
 
 [iOS TestFlight 发布说明](docs/releases/2.2.0.27.md)
