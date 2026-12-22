@@ -42,6 +42,7 @@ export function TimelineEntry({
   readOnly = false,
   attachmentUrl,
   onToolOpenChange,
+  onDismissFailedMessage,
   onRespondInteraction,
 }: {
   token: string
@@ -55,11 +56,21 @@ export function TimelineEntry({
   readOnly?: boolean
   attachmentUrl?: (fileId: string) => string
   onToolOpenChange?: (open: boolean) => void
+  onDismissFailedMessage?: (item: TimelineItem) => void
   onRespondInteraction: (noticeId: string, actionId: string, input?: Record<string, unknown>) => void
 }) {
   let entry: React.ReactNode
   if (item.type === "message") {
-    entry = <MessageCard token={token} session={session} item={item} readOnly={readOnly} attachmentUrl={attachmentUrl} />
+    entry = (
+      <MessageCard
+        token={token}
+        session={session}
+        item={item}
+        readOnly={readOnly}
+        attachmentUrl={attachmentUrl}
+        onDismissFailedMessage={onDismissFailedMessage}
+      />
+    )
     return <TimelineEntryContextMenu item={item}>{entry}</TimelineEntryContextMenu>
   }
   if (item.type === "tool" || isFileChangeArtifact(item)) {
@@ -150,12 +161,14 @@ function MessageCard({
   item,
   readOnly,
   attachmentUrl,
+  onDismissFailedMessage,
 }: {
   token: string
   session: SessionView
   item: TimelineItem
   readOnly: boolean
   attachmentUrl?: (fileId: string) => string
+  onDismissFailedMessage?: (item: TimelineItem) => void
 }) {
   const tSession = useTranslations("dashboard.session")
   const tNew = useTranslations("dashboard.new")
@@ -211,7 +224,8 @@ function MessageCard({
         delivery === "failed" ? "text-destructive" : "text-muted-foreground",
       )}
       onClick={() => {
-        if (deliveryReason) toast.error(deliveryReason)
+        if (delivery === "failed" && onDismissFailedMessage) onDismissFailedMessage(item)
+        else if (deliveryReason) toast.error(deliveryReason)
       }}
     >
       {delivery === "failed" ? <CircleAlert className="size-4" /> : <Clock className="size-4" />}

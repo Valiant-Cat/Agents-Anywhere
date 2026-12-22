@@ -33,6 +33,8 @@ class NativeHistoryRejected(val code: String?, message: String) : IllegalStateEx
 class SessionDetailController(
     private val sessionsApi: SessionsApi,
     private val sessionStore: AuthSessionReader,
+    private val failedMessageDismissals: SessionFailedMessageDismissalStore =
+        InMemorySessionFailedMessageDismissalStore(),
 ) {
 
 
@@ -242,7 +244,10 @@ class SessionDetailController(
         event: RemoteSessionEventEnvelope,
         devices: List<AgentDevice>,
     ): SessionDetailState {
-        val next = reduceRealtimeEvent(current, event, devices)
+        val next = hideDismissedFailedMessages(
+            current.session?.id.orEmpty(),
+            reduceRealtimeEvent(current, event, devices),
+        )
         current.session?.id?.let { sessionId ->
             optimisticStore.replace(sessionId, next.messages.filter { it.optimistic })
         }
@@ -254,7 +259,10 @@ class SessionDetailController(
         events: List<RemoteSessionEventEnvelope>,
         devices: List<AgentDevice>,
     ): SessionDetailState {
-        val next = reduceRealtimeEvents(current, events, devices)
+        val next = hideDismissedFailedMessages(
+            current.session?.id.orEmpty(),
+            reduceRealtimeEvents(current, events, devices),
+        )
         current.session?.id?.let { sessionId ->
             optimisticStore.replace(sessionId, next.messages.filter { it.optimistic })
         }
@@ -274,7 +282,10 @@ class SessionDetailController(
         requestState: SessionDetailState,
         replaceHistory: Boolean = false,
     ): SessionDetailState {
-        val next = reduceSnapshotWithLiveState(snapshot, live, requestState, replaceHistory)
+        val next = hideDismissedFailedMessages(
+            sessionId,
+            reduceSnapshotWithLiveState(snapshot, live, requestState, replaceHistory),
+        )
         optimisticStore.replace(sessionId, next.messages.filter { it.optimistic })
         return next
     }
@@ -925,6 +936,7 @@ class SessionDetailController(
             clientMessageId = clientMessageId,
             optimistic = true,
         )
+        failedMessageDismissals.remove(cacheScope(), sessionId, setOf(clientMessageId))
         optimisticStore.upsert(sessionId, message)
         return state.copy(
             timeline = state.timeline.copy(
@@ -979,19 +991,34 @@ class SessionDetailController(
     }
 
     /**
-     * Deletes a send that failed on this device. Messages the Server has accepted
-     * stay; if the Server did receive this one after all, its echo still appears.
+     * Hides a failed user message on this device. Locally failed sends leave the
+     * optimistic store; Server-owned failures are remembered so snapshots,
+     * history and live updates cannot bring the same failure back. Accepted or
+     * successful messages are never removed.
      */
     fun discardFailedMessage(
         sessionId: String,
         state: SessionDetailState,
         messageId: String,
     ): SessionDetailState {
-        if (state.messages.none { it.id == messageId && it.isFailedLocalSend }) return state
-        optimisticStore.discard(sessionId, messageId)
+        val message = state.messages.firstOrNull {
+            it.id == messageId && it.isFailedUserMessage
+        } ?: return state
+        if (message.optimistic) {
+            optimisticStore.discard(sessionId, messageId)
+        }
+        val clientMessageId = message.clientMessageId?.takeIf(String::isNotBlank)
+            ?: message.id.takeIf { message.optimistic }
+        failedMessageDismissals.add(
+            scope = cacheScope(),
+            sessionId = sessionId,
+            messageIds = listOfNotNull(message.id, clientMessageId).toSet(),
+        )
         return state.copy(
             timeline = state.timeline.copy(
-                messages = state.messages.filterNot { it.id == messageId && it.isFailedLocalSend },
+                messages = state.messages.filterNot {
+                    it.id == messageId && it.isFailedUserMessage
+                },
             ),
         )
     }
@@ -1006,6 +1033,7 @@ class SessionDetailController(
 
     fun bindOptimisticSession(localSessionId: String, sessionId: String) {
         optimisticStore.move(localSessionId, sessionId)
+        failedMessageDismissals.move(cacheScope(), localSessionId, sessionId)
     }
 
     private fun authSession(): ApiAuth {
@@ -1032,15 +1060,41 @@ class SessionDetailController(
         currentMessages: List<TimelineMessage>,
         orderingItems: List<TimelineOrderingItem>,
     ): List<TimelineMessage> {
+        val dismissed = failedMessageDismissals.read(cacheScope(), sessionId)
         val merged = mergeOptimisticTimelineMessages(
-            realMessages = realMessages,
+            realMessages = realMessages.filterNot { it.isDismissedFailedMessage(dismissed) },
             // A read that began before a failed send was deleted still lists it.
-            currentMessages = currentMessages.filterNot { it.optimistic && optimisticStore.isDiscarded(sessionId, it.id) },
-            storedMessages = optimisticStore.read(sessionId),
+            currentMessages = currentMessages.filterNot {
+                (it.optimistic && optimisticStore.isDiscarded(sessionId, it.id)) ||
+                    it.isDismissedFailedMessage(dismissed)
+            },
+            storedMessages = optimisticStore.read(sessionId).filterNot {
+                it.isDismissedFailedMessage(dismissed)
+            },
             orderingItems = orderingItems,
         )
         optimisticStore.replace(sessionId, merged.pending)
-        return merged.messages
+        return merged.messages.filterNot { it.isDismissedFailedMessage(dismissed) }
+    }
+
+    private fun hideDismissedFailedMessages(
+        sessionId: String,
+        state: SessionDetailState,
+    ): SessionDetailState {
+        if (sessionId.isBlank()) return state
+        val dismissed = failedMessageDismissals.read(cacheScope(), sessionId)
+        if (dismissed.isEmpty()) return state
+        val messages = state.messages.filterNot { it.isDismissedFailedMessage(dismissed) }
+        if (messages.size == state.messages.size) return state
+        return state.copy(
+            timeline = state.timeline.copy(messages = messages),
+            sending = messages.hasPendingOptimisticSend(),
+        )
+    }
+
+    private fun TimelineMessage.isDismissedFailedMessage(dismissed: Set<String>): Boolean {
+        if (!isFailedUserMessage || dismissed.isEmpty()) return false
+        return id in dismissed || clientMessageId?.let { it in dismissed } == true
     }
 
     private data class ApiAuth(

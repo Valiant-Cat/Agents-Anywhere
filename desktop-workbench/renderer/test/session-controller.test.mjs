@@ -4,6 +4,7 @@ import { registerSource } from "./helpers/onboarding-source.mjs"
 
 const hooks = registerSource()
 const { createSessionController } = await import("../src/components/session/session-controller.ts")
+const { filterDismissedFailedUserMessages } = await import("../src/components/session/failed-message-dismissal.ts")
 const { dashboardApi } = await import("../src/features/dashboard/api.ts")
 const { ApiError } = await import("../src/lib/api/errors.ts")
 const session = { id: "a", connectorId: "connector", connectorStatus: "online", runtime: "codex", status: "idle", updatedSeq: 10 }
@@ -408,6 +409,61 @@ test("disposing cancels periodic reconciliation", async t => {
   t.mock.timers.tick(60_000)
   await settle()
   assert.equal(f.recoveries.length, 1)
+})
+
+test("dismissed failed messages stay hidden when snapshots and live updates return them", async t => {
+  const dismissed = new Set(["client-1"])
+  const failed = {
+    id: "server-failed",
+    sessionId: "a",
+    type: "message",
+    role: "user",
+    status: "failed",
+    content: { text: "hello", error: "session is running" },
+    source: { runtime: "codex", clientMessageId: "client-1" },
+    orderSeq: 11,
+    revision: 1,
+    contentHash: "failed",
+    updatedSeq: 11,
+    createdAt: "now",
+    updatedAt: "now",
+    completedAt: null,
+  }
+  const visible = {
+    ...failed,
+    id: "other-failed",
+    source: { runtime: "codex", clientMessageId: "client-2" },
+    orderSeq: 12,
+    updatedSeq: 12,
+    contentHash: "other",
+  }
+  const f = await fixture(t, {
+    snapshot: {
+      session,
+      state: runtimeState(12),
+      timeline: { items: [failed, visible], nextSeq: 12, hasMore: false },
+      notices: [],
+      eventCursor: "seq:12",
+      effectiveCapabilities: null,
+      catalogs: {},
+      serverTime: "now",
+    },
+    controller: {
+      hasSnapshot: false,
+      initialState: null,
+      filterTimelineItems: items => filterDismissedFailedUserMessages(items, dismissed),
+    },
+  })
+
+  assert.deepEqual(f.controller.getSnapshot().state.items.map(item => item.id), ["other-failed"])
+  await f.subscribe()
+  f.sockets[0].receive("timeline.item_updated", { item: failed }, 13)
+  await f.flush()
+  assert.deepEqual(f.controller.getSnapshot().state.items.map(item => item.id), ["other-failed"])
+
+  dismissed.add("client-2")
+  f.controller.updateState(current => ({ ...current }))
+  assert.deepEqual(f.controller.getSnapshot().state.items, [])
 })
 
 test.after(() => hooks.deregister())

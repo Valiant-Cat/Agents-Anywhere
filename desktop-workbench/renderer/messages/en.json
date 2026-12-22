@@ -1067,6 +1067,8 @@
       "messageSending": "发送中",
       "messageSent": "发送成功",
       "messageUncertain": "等待确认",
+      "failedMessageTitle": "Message not sent",
+      "failedMessageDeleteDescription": "Deleting hides this unsent message on this device. Text in the message box stays as it is.",
       "sourceUnavailablePlaceholder": "This session can no longer continue",
       "sourceArchivedTitle": "Session archived in {client}",
       "sourceArchivedDescription": "This session was archived in the local {client} client and cannot continue. Unarchive it to resume the conversation.",

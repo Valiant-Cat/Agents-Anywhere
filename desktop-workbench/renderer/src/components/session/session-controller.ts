@@ -58,16 +58,26 @@ export type SessionControllerOptions = {
   hasSnapshot: boolean
   loadFailedMessage?: string
   applyOptimisticItems: (state: SessionRemoteState) => SessionRemoteState
+  filterTimelineItems?: (items: TimelineItem[]) => TimelineItem[]
   clearResolvedOptimisticMessages: (sessionId: string, items: TimelineItem[]) => void
   onSessionUpdated?: (session: SessionView) => void
   onInvalidated: () => void
+}
+
+function filterStateTimeline(
+  state: SessionRemoteState | null,
+  filter: SessionControllerOptions["filterTimelineItems"],
+): SessionRemoteState | null {
+  if (!state || !filter) return state
+  const items = filter(state.items)
+  return items === state.items ? state : { ...state, items }
 }
 
 /** A detail view's remote state, subscription and incremental recovery. */
 export function createSessionController(options: SessionControllerOptions) {
   const { token, sessionId } = options
   let snapshot: SessionControllerSnapshot = {
-    state: options.initialState,
+    state: filterStateTimeline(options.initialState, options.filterTimelineItems),
     error: null,
     initialLoadComplete: options.hasSnapshot,
     hasSnapshot: options.hasSnapshot,
@@ -108,7 +118,8 @@ export function createSessionController(options: SessionControllerOptions) {
   function updateState(update: StateUpdate) {
     if (disposed || snapshot.invalidated) return
     const previous = snapshot.state
-    const state = typeof update === "function" ? update(previous) : update
+    const updated = typeof update === "function" ? update(previous) : update
+    const state = filterStateTimeline(updated, callbacks.filterTimelineItems)
     if (state === previous) return
     publish({ state })
     if (!state || !started || !snapshotReady || !snapshot.subscribed || recoveryPromise || recoveryStarting) return

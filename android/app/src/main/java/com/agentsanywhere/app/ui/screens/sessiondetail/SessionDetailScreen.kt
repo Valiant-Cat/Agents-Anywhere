@@ -107,7 +107,7 @@ import com.agentsanywhere.app.feature.sessiondetail.isValidAttachmentMediaType
 import com.agentsanywhere.app.feature.sessiondetail.isInternalRuntimeError
 import com.agentsanywhere.app.feature.sessiondetail.latestUserMessageStartedAtMillis
 import com.agentsanywhere.app.feature.sessiondetail.hasPendingOptimisticSend
-import com.agentsanywhere.app.feature.sessiondetail.isFailedLocalSend
+import com.agentsanywhere.app.feature.sessiondetail.isFailedUserMessage
 import com.agentsanywhere.app.feature.sessiondetail.RuntimeCommand
 import com.agentsanywhere.app.feature.sessiondetail.RuntimeCommandBlock
 import com.agentsanywhere.app.feature.sessiondetail.RuntimeCommandExecutionState
@@ -2378,7 +2378,7 @@ private fun SessionDetailVisit(
     }
     // Closes by itself when the message is resent or its Server echo arrives.
     failedMessageId
-        ?.let { id -> state.messages.firstOrNull { it.id == id && it.isFailedLocalSend } }
+        ?.let { id -> state.messages.firstOrNull { it.id == id && it.isFailedUserMessage } }
         ?.let { message ->
             DeviceConfirmDialog(
                 title = stringResource(R.string.session_failed_send_title),

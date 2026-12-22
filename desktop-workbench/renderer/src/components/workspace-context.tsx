@@ -42,9 +42,16 @@ import {
   markOptimisticItemFailed,
   markOptimisticItemDelivery,
   mergeTimelineItems,
+  revokeOptimisticItemResources,
   timelineClientMessageId,
   withServerAttachments,
 } from "@/components/session/optimistic-timeline"
+import {
+  createFailedMessageDismissalStore,
+  failedMessageDismissalIds,
+  filterDismissedFailedUserMessages,
+  isFailedUserMessage,
+} from "@/components/session/failed-message-dismissal"
 import { sortSessionViews } from "@/components/session/session-list-order"
 import { hasDesktopConnectorBridge } from "@/features/desktop/bridge"
 import { useSessionCreation } from "@/components/session/use-session-creation"
@@ -414,6 +421,8 @@ export type WorkspaceState = ReturnType<typeof useSessionCreation> & {
   addOptimisticMessage: (message: OptimisticSessionMessage) => void
   bindOptimisticSession: (localSessionId: string, session: RealSessionView, attachments?: AttachmentRef[], modeOnly?: boolean) => void
   clearResolvedOptimisticMessages: (sessionId: string, items: TimelineItem[]) => void
+  filterFailedMessages: (sessionId: string, items: TimelineItem[]) => TimelineItem[]
+  discardFailedMessage: (sessionId: string, item: TimelineItem) => void
   getOptimisticItems: (sessionId: string) => TimelineItem[]
   getOptimisticSessionState: (sessionId: string) => SessionLocalTimelineState | null
   isOptimisticSession: (sessionId: string) => boolean
@@ -526,6 +535,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { session: authSession } = useAuth()
   const cacheScope = JSON.stringify([authSession?.serverUrl ?? "", authSession?.userId ?? null])
   const sessionStateCache = React.useMemo(() => createSessionStateCache(cacheScope), [cacheScope])
+  const failedMessageDismissals = React.useMemo(
+    () => createFailedMessageDismissalStore(cacheScope),
+    [cacheScope],
+  )
   const sessionControllers = React.useMemo(() => createSessionControllerStore(sessionStateCache), [sessionStateCache])
   React.useEffect(() => {
     sessionControllers.activate()
@@ -1397,6 +1410,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [authSession?.accessToken, sessions, sortSessions, upsertSession])
 
   const addOptimisticMessage = React.useCallback((message: OptimisticSessionMessage) => {
+    const dismissalIds = [message.clientMessageId, message.item.id]
+    failedMessageDismissals.remove(message.sessionId, dismissalIds)
+    if (message.localSessionId && message.localSessionId !== message.sessionId) {
+      failedMessageDismissals.remove(message.localSessionId, dismissalIds)
+    }
     setOptimisticTopUntil(
       message.sessionId,
       Date.now() + SESSION_SEND_OPTIMISTIC_TOP_MS,
@@ -1414,9 +1432,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       optimisticMessagesRef.current = next
       return next
     })
-  }, [setOptimisticTopUntil, sortSessions])
+  }, [failedMessageDismissals, setOptimisticTopUntil, sortSessions])
 
   const bindOptimisticSession = React.useCallback((localSessionId: string, session: RealSessionView, attachments: AttachmentRef[] = [], modeOnly = false) => {
+    failedMessageDismissals.move(localSessionId, session.id)
     // Start the full stability window when the canonical row first becomes sortable.
     transferOptimisticTop(
       localSessionId,
@@ -1472,7 +1491,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (currentRoute.page === "session" && currentRoute.sessionId === localSessionId) {
       replaceRoute({ page: "session", sessionId: session.id })
     }
-  }, [replaceRoute, sortSessions, transferOptimisticTop])
+  }, [failedMessageDismissals, replaceRoute, sortSessions, transferOptimisticTop])
 
   const markOptimisticMessageDelivery = React.useCallback((clientMessageId: string, delivery: "sent" | "uncertain") => {
     setOptimisticMessages((prev) => {
@@ -1547,6 +1566,33 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return next
     })
   }, [])
+
+  const filterFailedMessages = React.useCallback((sessionId: string, items: TimelineItem[]) => {
+    return filterDismissedFailedUserMessages(items, failedMessageDismissals.read(sessionId))
+  }, [failedMessageDismissals])
+
+  const discardFailedMessage = React.useCallback((sessionId: string, item: TimelineItem) => {
+    if (!isFailedUserMessage(item)) return
+    const dismissalIds = failedMessageDismissalIds(item)
+    if (dismissalIds.length === 0) return
+    failedMessageDismissals.add(sessionId, dismissalIds)
+    const dismissed = new Set(dismissalIds)
+    setOptimisticMessages((prev) => {
+      let changed = false
+      const next = prev.filter((message) => {
+        if (!isFailedUserMessage(message.item)) return true
+        if (!optimisticMessageMatchesSession(message, sessionId, sessionAliasesRef.current)) return true
+        const matches = dismissed.has(message.item.id) || dismissed.has(message.clientMessageId)
+        if (!matches) return true
+        changed = true
+        revokeOptimisticItemResources(message.item)
+        return false
+      })
+      if (!changed) return prev
+      optimisticMessagesRef.current = next
+      return next
+    })
+  }, [failedMessageDismissals])
 
   const getOptimisticItems = React.useCallback((sessionId: string) => {
     return optimisticMessagesRef.current
@@ -1690,6 +1736,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     addOptimisticMessage,
     bindOptimisticSession,
     clearResolvedOptimisticMessages,
+    filterFailedMessages,
+    discardFailedMessage,
     getOptimisticItems,
     getOptimisticSessionState,
     isOptimisticSession,

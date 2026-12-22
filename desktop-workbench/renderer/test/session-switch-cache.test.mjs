@@ -86,6 +86,7 @@ async function fixture(t) {
   globalThis.qaWorkspace = {
     sessionControllers: controllers, sessionStateCache: cache, getOptimisticSessionState: () => null, getOptimisticItems: () => empty,
     isOptimisticSession: () => false, sessionCreations: {}, clearResolvedOptimisticMessages: noop,
+    filterFailedMessages: (_sessionId, items) => items, discardFailedMessage: noop,
     addOptimisticMessage: noop, markOptimisticMessageFailed: noop, consumeComposerInsertion: noop,
   }
   const snapshotCalls = [], recoveryCalls = [], noticeCalls = []

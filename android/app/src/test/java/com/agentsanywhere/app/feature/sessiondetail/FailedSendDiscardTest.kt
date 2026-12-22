@@ -1,5 +1,8 @@
 package com.agentsanywhere.app.feature.sessiondetail
 
+import com.agentsanywhere.app.api.RemoteSessionEventEnvelope
+import com.agentsanywhere.app.api.RemoteSessionEventPayload
+import com.agentsanywhere.app.api.RemoteTimelineItem
 import com.agentsanywhere.app.api.SessionsApi
 import com.agentsanywhere.app.feature.auth.AuthSessionReader
 import com.agentsanywhere.app.feature.sessions.toAgentSession
@@ -52,11 +55,38 @@ class FailedSendDiscardTest {
     }
 
     @Test
-    fun onlySendsThatFailedOnThisDeviceCanBeDeleted() = withServer { controller ->
+    fun onlyFailedUserMessagesCanBeDeleted() = withServer { controller ->
         val sending = controller.addOptimisticMessage(SESSION_ID, loaded(), "hello", FAILED_ID)
+        val accepted = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = listOf(
+                    TimelineMessage(
+                        id = "accepted",
+                        author = MessageAuthor.User,
+                        text = "hello",
+                        status = "done",
+                        orderSeq = 2,
+                    ),
+                ),
+            ),
+        )
+        val failedAgent = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = listOf(
+                    TimelineMessage(
+                        id = "agent-error",
+                        author = MessageAuthor.Agent,
+                        text = "failed",
+                        status = "failed",
+                        orderSeq = 2,
+                    ),
+                ),
+            ),
+        )
 
         assertSame(sending, controller.discardFailedMessage(SESSION_ID, sending, FAILED_ID))
-        assertSame(sending, controller.discardFailedMessage(SESSION_ID, sending, "server"))
+        assertSame(accepted, controller.discardFailedMessage(SESSION_ID, accepted, "accepted"))
+        assertSame(failedAgent, controller.discardFailedMessage(SESSION_ID, failedAgent, "agent-error"))
         assertEquals(listOf(FAILED_ID), controller.optimisticMessages(SESSION_ID).map { it.id })
     }
 
@@ -80,6 +110,247 @@ class FailedSendDiscardTest {
 
         assertEquals(setOf("server", "echo"), next.messages.map { it.id }.toSet())
     }
+
+    @Test
+    fun aFailedServerEchoOfADeletedSendStaysHidden() = withServer { controller ->
+        val deleted = controller.discardFailedMessage(SESSION_ID, failedSend(controller), FAILED_ID)
+        val echo = TimelineMessage(
+            id = "echo",
+            author = MessageAuthor.User,
+            text = "hello",
+            status = "failed",
+            orderSeq = 2,
+            clientMessageId = FAILED_ID,
+        )
+
+        val next = controller.applyOlder(
+            SESSION_ID,
+            deleted,
+            SessionTimelineState(messages = listOf(echo)),
+            deleted.timeline.historyGeneration,
+        )
+
+        assertEquals(listOf("server"), next.messages.map { it.id })
+    }
+
+    @Test
+    fun deletingAServerFailedUserMessageHidesItAcrossVisitsAndMerges() {
+        val dismissals = InMemorySessionFailedMessageDismissalStore()
+        val controller = controller(dismissals)
+        val original = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = loaded().messages + serverFailed(),
+            ),
+        )
+
+        val deleted = controller.discardFailedMessage(SESSION_ID, original, SERVER_FAILED_ID)
+        assertEquals(listOf("server"), deleted.messages.map { it.id })
+
+        val reopenedController = controller(dismissals)
+        val reopened = reopenedController.mergeSnapshotWithLiveState(
+            sessionId = SESSION_ID,
+            snapshot = original,
+            live = SessionDetailState(),
+            requestState = original,
+            replaceHistory = true,
+        )
+        assertEquals(listOf("server"), reopened.messages.map { it.id })
+
+        val older = reopenedController.applyOlder(
+            SESSION_ID,
+            reopened,
+            SessionTimelineState(messages = listOf(serverFailed(orderSeq = 1))),
+            reopened.timeline.historyGeneration,
+        )
+        assertEquals(listOf("server"), older.messages.map { it.id })
+    }
+
+    @Test
+    fun aRealtimeUpdateCannotBringBackADismissedServerFailure() {
+        val dismissals = InMemorySessionFailedMessageDismissalStore()
+        val controller = controller(dismissals)
+        val original = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = loaded().messages + serverFailed(),
+            ),
+        )
+        val deleted = controller.discardFailedMessage(SESSION_ID, original, SERVER_FAILED_ID)
+        val item = RemoteTimelineItem(
+            id = SERVER_FAILED_ID,
+            sessionId = SESSION_ID,
+            type = "message",
+            status = "failed",
+            role = "user",
+            text = "hello",
+            content = JSONObject()
+                .put("kind", "text")
+                .put("text", "hello")
+                .put("error", JSONObject().put("message", "session is running")),
+            source = JSONObject()
+                .put("runtime", "codex")
+                .put("clientMessageId", FAILED_ID),
+            orderSeq = 2,
+            revision = 2,
+            updatedSeq = 11,
+            createdAt = "2026-12-22T00:00:00Z",
+            updatedAt = "2026-12-22T00:00:00Z",
+            contentHash = "failed",
+        )
+        val event = RemoteSessionEventEnvelope(
+            protocolVersion = "1.1",
+            eventId = "event-1",
+            sequence = 11,
+            cursor = "seq:11",
+            type = "timeline.item_updated",
+            sessionId = SESSION_ID,
+            emittedAt = null,
+            payload = RemoteSessionEventPayload(item = item),
+        )
+
+        val next = controller.applyRealtimeEvent(deleted, event, emptyList())
+        assertEquals(listOf("server"), next.messages.map { it.id })
+    }
+
+    @Test
+    fun resendingAServerFailedMessageShowsTheNewAttempt() {
+        val dismissals = InMemorySessionFailedMessageDismissalStore()
+        val controller = controller(dismissals)
+        val original = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = loaded().messages + serverFailed(),
+            ),
+        )
+        val deleted = controller.discardFailedMessage(SESSION_ID, original, SERVER_FAILED_ID)
+
+        val resent = controller.addOptimisticMessage(SESSION_ID, deleted, "hello", FAILED_ID)
+
+        assertEquals("pending", resent.messages.single { it.id == FAILED_ID }.status)
+        val failedAgain = controller.markOptimisticMessage(
+            sessionId = SESSION_ID,
+            state = resent,
+            clientMessageId = FAILED_ID,
+            status = "failed",
+            errorMessage = "session is running",
+        )
+        assertTrue(failedAgain.messages.any { it.id == FAILED_ID })
+    }
+
+    @Test
+    fun aSuccessfulReplacementRemainsVisibleAfterADismissedFailure() {
+        val dismissals = InMemorySessionFailedMessageDismissalStore()
+        val controller = controller(dismissals)
+        val original = loaded().copy(
+            timeline = SessionTimelineState(
+                messages = loaded().messages + serverFailed(),
+            ),
+        )
+        val deleted = controller.discardFailedMessage(SESSION_ID, original, SERVER_FAILED_ID)
+        val successful = serverFailed(status = "done")
+
+        val next = controller.applyOlder(
+            SESSION_ID,
+            deleted,
+            SessionTimelineState(messages = listOf(successful)),
+            deleted.timeline.historyGeneration,
+        )
+
+        assertTrue(next.messages.any { it.id == SERVER_FAILED_ID && it.status == "done" })
+    }
+
+    @Test
+    fun projectionKeepsTheServerFailureReason() {
+        val item = RemoteTimelineItem(
+            id = SERVER_FAILED_ID,
+            sessionId = SESSION_ID,
+            type = "message",
+            status = "failed",
+            role = "user",
+            text = "hello",
+            content = JSONObject()
+                .put("kind", "text")
+                .put("text", "hello")
+                .put("error", JSONObject().put("message", "session is running")),
+            source = JSONObject().put("runtime", "codex").put("clientMessageId", FAILED_ID),
+            orderSeq = 2,
+            revision = 1,
+            updatedSeq = 11,
+            createdAt = "2026-12-22T00:00:00Z",
+            updatedAt = "2026-12-22T00:00:00Z",
+            contentHash = "failed",
+        )
+
+        val message = mergeRemoteTimelineItems(
+            currentOrdering = emptyList(),
+            currentMessages = emptyList(),
+            incoming = listOf(item),
+            replace = true,
+        ).messages.single()
+
+        assertTrue(message.isFailedUserMessage)
+        assertEquals("session is running", message.errorMessage)
+    }
+
+    @Test
+    fun aServerFailedMessageFromSnapshotCanBeDeletedAndDoesNotReturn() = withServer(
+        snapshotItems = """[{
+            "id":"$SERVER_FAILED_ID",
+            "sessionId":"$SESSION_ID",
+            "type":"message",
+            "status":"failed",
+            "role":"user",
+            "orderSeq":2,
+            "revision":1,
+            "updatedSeq":11,
+            "contentHash":"failed",
+            "createdAt":"2026-12-22T00:00:00Z",
+            "updatedAt":"2026-12-22T00:00:00Z",
+            "source":{"runtime":"codex","clientMessageId":"$FAILED_ID"},
+            "content":{
+                "kind":"text",
+                "text":"hello",
+                "error":{"message":"session is running"}
+            }
+        }]""",
+    ) { controller ->
+        val loaded = runBlocking {
+            controller.loadInitialSnapshot(SESSION_ID, emptyList())
+        }.getOrThrow()
+        val failed = loaded.messages.single { it.id == SERVER_FAILED_ID }
+        assertTrue(failed.isFailedUserMessage)
+        assertEquals("session is running", failed.errorMessage)
+
+        val deleted = controller.discardFailedMessage(SESSION_ID, loaded, failed.id)
+        assertTrue(deleted.messages.isEmpty())
+
+        val reloaded = runBlocking {
+            controller.loadInitialSnapshot(SESSION_ID, emptyList(), deleted)
+        }.getOrThrow()
+        assertTrue(reloaded.messages.isEmpty())
+    }
+
+    private fun serverFailed(
+        status: String = "failed",
+        orderSeq: Int = 2,
+    ) = TimelineMessage(
+        id = SERVER_FAILED_ID,
+        author = MessageAuthor.User,
+        text = "hello",
+        status = status,
+        orderSeq = orderSeq,
+        clientMessageId = FAILED_ID,
+        errorMessage = "session is running",
+    )
+
+    private fun controller(
+        dismissals: SessionFailedMessageDismissalStore,
+    ) = SessionDetailController(
+        sessionsApi = SessionsApi(),
+        sessionStore = object : AuthSessionReader {
+            override fun readServerUrl() = "https://aa.xmfind.cn"
+            override fun readAccessToken() = "token"
+        },
+        failedMessageDismissals = dismissals,
+    )
 
     private fun failedSend(controller: SessionDetailController): SessionDetailState {
         val sending = controller.addOptimisticMessage(SESSION_ID, loaded(), "hello", FAILED_ID)
@@ -106,7 +377,10 @@ class FailedSendDiscardTest {
         ),
     )
 
-    private fun withServer(block: (SessionDetailController) -> Unit) {
+    private fun withServer(
+        snapshotItems: String = "[]",
+        block: (SessionDetailController) -> Unit,
+    ) {
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -116,7 +390,7 @@ class FailedSendDiscardTest {
                         .setHeader("Content-Type", "application/json")
                         .setBody(
                             """{"session":{"id":"$SESSION_ID","connectorId":"connector","runtime":"codex","updatedSeq":10},""" +
-                                """"timeline":{"items":[],"nextSeq":10,"hasMore":false},"eventCursor":"seq:10"}""",
+                                """"timeline":{"items":$snapshotItems,"nextSeq":10,"hasMore":false},"eventCursor":"seq:10"}""",
                         )
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -138,5 +412,6 @@ class FailedSendDiscardTest {
     private companion object {
         const val SESSION_ID = "a"
         const val FAILED_ID = "opt_1"
+        const val SERVER_FAILED_ID = "server_failed"
     }
 }

@@ -453,7 +453,7 @@
     <string name="session_failed_send_status">发送失败</string>
     <string name="session_failed_send_action">查看发送失败的原因</string>
     <string name="session_failed_send_title">消息未发送</string>
-    <string name="session_failed_send_body">%1$s\n\n删除只会移除这条未发送的消息，输入框里的内容不受影响。</string>
+    <string name="session_failed_send_body">%1$s\n\n删除会从当前设备隐藏这条未发送的消息，输入框里的内容不受影响。</string>
     <string name="session_message_uncertain_detail">发送结果尚未确认。请检查会话是否已收到消息，避免重复发送。</string>
     <string name="session_show_less">收起</string>
     <string name="session_read_more">展开</string>

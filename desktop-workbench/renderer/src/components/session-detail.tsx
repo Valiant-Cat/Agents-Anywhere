@@ -13,6 +13,16 @@ import { ArrowDown, ChevronDown, CircleAlert, Loader2, WifiOff } from "lucide-re
 import { toast } from "sonner"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,6 +39,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { createClientId } from "@/lib/id"
 import { ApiError, isApiError } from "@/lib/api/errors"
 import { messageDeliveryIsUncertain, messageWasConfirmed } from "@/components/session/message-delivery"
+import { isFailedUserMessage } from "@/components/session/failed-message-dismissal"
 import { cn } from "@/lib/utils"
 import { dashboardApi } from "@/features/dashboard/api"
 import type {
@@ -297,6 +308,8 @@ function SessionDetailVisit({
     clearResolvedOptimisticMessages,
     composerInsertion,
     consumeComposerInsertion,
+    discardFailedMessage,
+    filterFailedMessages,
     getOptimisticItems,
     getOptimisticSessionState,
     isOptimisticSession,
@@ -312,6 +325,10 @@ function SessionDetailVisit({
   } = useWorkspace()
   const initialOptimisticState = getOptimisticSessionState(sessionId)
   const [cached] = React.useState(() => cache.get(sessionId))
+  const filterTimelineItems = React.useCallback(
+    (items: TimelineItem[]) => filterFailedMessages(sessionId, items),
+    [filterFailedMessages, sessionId],
+  )
   const previousControllerRef = React.useRef<SessionController | null>(null)
   const controller = React.useMemo(() => sessionControllers.get(sessionId, () => {
     const previous = previousControllerRef.current?.getSnapshot()
@@ -321,11 +338,12 @@ function SessionDetailVisit({
       initialState: previous?.state ?? cached?.state ?? (initialOptimisticState ? remoteStateFromOptimisticState(initialOptimisticState) : null),
       hasSnapshot: Boolean(previous?.state ? previous.hasSnapshot : cached?.hasSnapshot),
       applyOptimisticItems: next => ({ ...next, items: preserveOptimisticItems(next.items, getOptimisticItems(sessionId)) }),
+      filterTimelineItems: items => filterTimelineItems(items),
       clearResolvedOptimisticMessages,
       onSessionUpdated,
       onInvalidated: () => cache.delete(sessionId),
     })
-  }, token), [sessionControllers, sessionId, token])
+  }, token), [filterTimelineItems, sessionControllers, sessionId, token])
   previousControllerRef.current = controller
   const remote = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const state = remote.state
@@ -349,6 +367,7 @@ function SessionDetailVisit({
     resolve: (confirmed: boolean) => void
   } | null>(null)
   const [sourceErrorCode, setSourceErrorCode] = React.useState<SessionSourceErrorCode | null>(null)
+  const [failedMessageId, setFailedMessageId] = React.useState<string | null>(null)
   const [commandQuery, setCommandQuery] = React.useState<string | null>(null)
   const [blockingInteractionStackHeight, setBlockingInteractionStackHeight] = React.useState(0)
   const [composerHeight, setComposerHeight] = React.useState(144)
@@ -358,6 +377,21 @@ function SessionDetailVisit({
     sessionId,
     value: readComposerDraft(sessionId),
   }))
+  const failedMessage = failedMessageId && state
+    ? state.items.find((item) => item.id === failedMessageId && isFailedUserMessage(item)) ?? null
+    : null
+  const failedMessageExists = failedMessage !== null
+  const openFailedMessageDialog = React.useCallback((item: TimelineItem) => {
+    setFailedMessageId(item.id)
+  }, [])
+  const confirmDismissFailedMessage = React.useCallback(() => {
+    if (!failedMessage) return
+    discardFailedMessage(sessionId, failedMessage)
+    setState((current) => current
+      ? { ...current, items: filterTimelineItems(current.items) }
+      : current)
+    setFailedMessageId(null)
+  }, [discardFailedMessage, failedMessage, filterTimelineItems, sessionId, setState])
   const timelineRef = React.useRef<HTMLDivElement | null>(null)
   const timelineContentRef = React.useRef<HTMLDivElement | null>(null)
   const composerContainerRef = React.useRef<HTMLDivElement | null>(null)
@@ -569,10 +603,11 @@ function SessionDetailVisit({
       token, sessionId, initialState: null, hasSnapshot: false,
       loadFailedMessage: tSession("loadFailed"),
       applyOptimisticItems: next => ({ ...next, items: preserveOptimisticItems(next.items, getOptimisticItems(sessionId)) }),
+      filterTimelineItems: items => filterTimelineItems(items),
       clearResolvedOptimisticMessages, onSessionUpdated,
       onInvalidated: () => cache.delete(sessionId),
     })
-  }, [cache, controller, token, sessionId, getOptimisticItems, clearResolvedOptimisticMessages, onSessionUpdated, tSession])
+  }, [cache, controller, token, sessionId, filterTimelineItems, getOptimisticItems, clearResolvedOptimisticMessages, onSessionUpdated, tSession])
 
   React.useLayoutEffect(() => {
     if (state) switchTrace.mark("content-committed")
@@ -584,6 +619,9 @@ function SessionDetailVisit({
   React.useEffect(() => {
     if (remote.initialLoadComplete && !state) setLoading(false)
   }, [remote.initialLoadComplete, state])
+  React.useEffect(() => {
+    if (failedMessageId && !failedMessageExists) setFailedMessageId(null)
+  }, [failedMessageExists, failedMessageId])
 
   const goalEvent = remote.domainEvents.get("goal.state.updated")
   const planningEvent = remote.domainEvents.get("planning.state.updated")
@@ -1317,6 +1355,9 @@ function SessionDetailVisit({
   const takeoverDescription = (tSession.raw(
     takeoverTarget ? "takeoverEnableDescription" : "takeoverDisableDescription",
   ) as string[]).map((line) => line.replaceAll("{agent}", takeoverAgent))
+  const failedMessageReason = failedMessage
+    ? textOf(failedMessage.content.error) || tSession("sendFailed")
+    : ""
   // DSH syncs with Agents Anywhere in real time, so the restart-to-sync caveats do not apply.
   const takeoverIsDsh = sessionRuntimeType(session) === "dsh"
 
@@ -1380,6 +1421,7 @@ function SessionDetailVisit({
                     itemOpenById={timelineItemOpenById}
                     onGroupOpenChange={handleTimelineGroupOpenChange}
                     onItemOpenChange={handleTimelineItemOpenChange}
+                    onDismissFailedMessage={openFailedMessageDialog}
                     onRespondInteraction={handleRespondInteraction}
                   />
                   {completedTurnReview && onOpenReview ? (
@@ -1591,6 +1633,28 @@ function SessionDetailVisit({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AlertDialog
+        open={failedMessage !== null}
+        onOpenChange={(open: boolean) => {
+          if (!open) setFailedMessageId(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tSession("failedMessageTitle")}</AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">{failedMessageReason}</span>
+              <span className="block">{tSession("failedMessageDeleteDescription")}</span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={confirmDismissFailedMessage}>
+              {tCommon("delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
     <PlanningReader reader={planReader} className="pt-14" />
     </div>
@@ -1962,6 +2026,7 @@ export function TimelineGroupEntry({
   attachmentUrl,
   onGroupOpenChange,
   onItemOpenChange,
+  onDismissFailedMessage,
   onRespondInteraction,
 }: {
   group: TimelineGroup
@@ -1976,6 +2041,7 @@ export function TimelineGroupEntry({
   attachmentUrl?: (fileId: string) => string
   onGroupOpenChange?: (open: boolean) => void
   onItemOpenChange: (itemId: string, open: boolean) => void
+  onDismissFailedMessage?: (item: TimelineItem) => void
   onRespondInteraction: (noticeId: string, actionId: string, input?: Record<string, unknown>) => void
 }) {
   if (group.kind === "reconnect") {
@@ -2037,6 +2103,7 @@ export function TimelineGroupEntry({
       readOnly={readOnly}
       attachmentUrl={attachmentUrl}
       onToolOpenChange={(open) => onItemOpenChange(group.item.id, open)}
+      onDismissFailedMessage={onDismissFailedMessage}
       onRespondInteraction={onRespondInteraction}
     />
   )

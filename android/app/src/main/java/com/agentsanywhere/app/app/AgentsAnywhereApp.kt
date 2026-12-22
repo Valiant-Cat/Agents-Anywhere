@@ -166,6 +166,8 @@ fun AgentsAnywhereApp(
         SessionDetailController(
             sessionsApi = SessionsApi(apiClient),
             sessionStore = sessionStore,
+            failedMessageDismissals = com.agentsanywhere.app.feature.sessiondetail
+                .SharedPreferencesSessionFailedMessageDismissalStore(context),
         )
     }
     DisposableEffect(sessionDetailController) {

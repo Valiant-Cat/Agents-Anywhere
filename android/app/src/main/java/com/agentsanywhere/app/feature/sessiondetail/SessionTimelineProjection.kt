@@ -169,6 +169,7 @@ private fun RemoteTimelineItem.toMessageOrNull(): TimelineMessage? {
         status = status,
         type = type,
         badge = status.statusLabel(),
+        errorMessage = content.errorMessageText(),
         orderSeq = orderSeq,
         revision = revision,
         updatedSeq = updatedSeq,
@@ -550,6 +551,11 @@ private fun JSONObject.firstText(vararg names: String): String? {
     return names.firstNotNullOfOrNull { name -> text(name) }
 }
 
+private fun JSONObject.errorMessageText(): String? {
+    return optJSONObject("error")?.firstText("message", "code")
+        ?: firstText("errorMessage")
+}
+
 private fun JSONObject.fileChangeAction(): String {
     val kind = optJSONObject("kind")
     val nestedKind = kind?.text("type") ?: text("kind")
@@ -822,6 +828,10 @@ internal fun TimelineMessage.matchesClientMessage(clientMessageId: String): Bool
 internal fun List<TimelineMessage>.hasPendingOptimisticSend(): Boolean =
     any { it.optimistic && it.status == "pending" }
 
+/** A user message the Server marked as failed, including optimistic rows before echo. */
+internal val TimelineMessage.isFailedUserMessage: Boolean
+    get() = author == MessageAuthor.User && status == "failed"
+
 /** A send this device saw fail. It exists only on this device, so the user may delete it. */
 internal val TimelineMessage.isFailedLocalSend: Boolean
-    get() = optimistic && author == MessageAuthor.User && status == "failed"
+    get() = optimistic && isFailedUserMessage
