@@ -1070,13 +1070,128 @@ class CodexRuntime(AgentRuntime):
                     session_id=session_id, thread=route.thread, content=content,
                     attachments=attachments, client_message_id=client_message_id,
                 )
-        return await self._turns.start_turn(
-            session_id=session_id,
-            external_session_id=external_session_id,
-            content=content,
-            selections=selections,
-            attachments=attachments,
-            client_message_id=client_message_id,
+        try:
+            return await self._turns.start_turn(
+                session_id=session_id,
+                external_session_id=external_session_id,
+                content=content,
+                selections=selections,
+                attachments=attachments,
+                client_message_id=client_message_id,
+            )
+        except RuntimeConflictError as exc:
+            if not self._is_external_writer_conflict(exc):
+                raise
+            recovered = await self._recover_after_writer_conflict(
+                session_id=session_id,
+                external_session_id=external_session_id,
+            )
+            if recovered.kind == "followed" and recovered.thread is not None:
+                controller = self._ipc_controller()
+                assert controller is not None
+                logger.info(
+                    "codex writer conflict recovered through ipc thread={} owner={}",
+                    recovered.thread.thread_id,
+                    recovered.thread.owner_client_id,
+                )
+                return await controller.start_turn(
+                    session_id=session_id,
+                    thread=recovered.thread,
+                    content=content,
+                    attachments=attachments,
+                    client_message_id=client_message_id,
+                )
+            if recovered.kind == "blocked":
+                return self._ipc_blocked_operation(
+                    recovered,
+                    external_session_id,
+                )
+            # The first resume was rejected before a turn was created. If the
+            # lock disappeared during recovery, one local retry is safe and
+            # avoids surfacing a transient Codex handoff race.
+            if recovered.kind == "local":
+                logger.info(
+                    "codex writer conflict cleared; retrying local resume thread={}",
+                    external_session_id,
+                )
+                return await self._turns.start_turn(
+                    session_id=session_id,
+                    external_session_id=external_session_id,
+                    content=content,
+                    selections=selections,
+                    attachments=attachments,
+                    client_message_id=client_message_id,
+                )
+            raise
+
+    @staticmethod
+    def _is_external_writer_conflict(error: RuntimeConflictError) -> bool:
+        message = str(error).lower()
+        return (
+            "already has an active writer" in message
+            or "由其他进程持有写入权限" in message
+            or "writer lock" in message
+        )
+
+    async def _recover_after_writer_conflict(
+        self,
+        *,
+        session_id: str,
+        external_session_id: str | None,
+    ) -> _CodexIpcWriteRoute:
+        """Reconcile a writer race after Codex rejected a preflight check.
+
+        The lock can become held between ``thread_is_held`` and
+        ``thread/resume``. Discovery is therefore repeated after the rejection,
+        even when the preflight probe said the thread was free.
+        """
+
+        thread_id = external_session_id
+        if thread_id is None:
+            state = self._session_states.get(session_id)
+            thread_id = state.external_session_id if state is not None else None
+        controller = self._ipc_controller()
+        service = self.ipc_service
+        if not thread_id or controller is None or service is None:
+            return _CodexIpcWriteRoute(kind="blocked", status="unreachable")
+
+        try:
+            discovered = await controller.follower.follow(
+                thread_id,
+                discovery_timeout_ms=IPC_WRITE_DISCOVERY_TIMEOUT_MS,
+            )
+            if discovered.status == "following":
+                thread = await self._ipc_thread_with_state(
+                    controller,
+                    discovered,
+                    asyncio.get_running_loop().time()
+                    + IPC_WRITE_ROUTE_TIMEOUT_SECONDS,
+                )
+                if thread is not None:
+                    return _CodexIpcWriteRoute(kind="followed", thread=thread)
+        except Exception as exc:  # noqa: BLE001 - recovery is best effort
+            logger.warning(
+                "codex writer conflict recovery discovery failed thread={} error={}",
+                thread_id,
+                exc,
+            )
+
+        lock_probe = getattr(service, "thread_is_held", None)
+        if callable(lock_probe) and not lock_probe(thread_id):
+            return _CodexIpcWriteRoute(kind="local")
+
+        handed_off = await self._ipc_handoff_locked_thread(thread_id)
+        if handed_off is not None:
+            return _CodexIpcWriteRoute(kind="followed", thread=handed_off)
+
+        return _CodexIpcWriteRoute(
+            kind="blocked",
+            code="codex_ipc_owner_unreachable",
+            status="unreachable",
+            message=(
+                "The Codex session is still held by another process, but its IPC owner "
+                "could not be reached. Reopen or quit Codex Desktop, then retry."
+            ),
         )
 
     async def steer_turn(

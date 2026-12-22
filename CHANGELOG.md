@@ -8,9 +8,14 @@
 
 - 新增 Flutter 移动端试点，在 iOS 和 Android 上提供统一的设备、会话和聊天界面，不替换现有原生客户端。
 
+## 2.2.0.33（2026-12-22）
+
+[自部署发布说明](docs/releases/2.2.0.33.md)
+
 ### 会话创建与消息交付
 
 - 修复在 Codex Desktop 中刚聊过的会话从手机继续发送时，因桌面端仍在接管过程中被误报为 IPC owner 不可用的问题。
+- 修复 Codex 会话写入锁在预检查后才被占用时，消息直接报「The Codex session is held by another process」的问题；现在会重新发现 IPC owner，必要时请求 Codex Desktop 接管，锁已释放时只安全重试一次。
 
 ## 2.2.0.32（2026-12-22）
 

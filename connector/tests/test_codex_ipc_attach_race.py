@@ -10,7 +10,11 @@ from typing import Any
 
 import pytest
 
-from connector.runtime_protocol import RuntimeConfig
+from connector.runtime_protocol import (
+    RuntimeConfig,
+    RuntimeConflictError,
+    RuntimeOperationResult,
+)
 from connector.runtime_protocol.host import RuntimeHostClient
 from connector.runtimes.codex.ipc import (
     CodexIpcClient,
@@ -235,6 +239,63 @@ def test_runtime_probes_owner_before_sdk_path_when_thread_is_held() -> None:
         with pytest.raises(Exception):  # noqa: B017 - SDK path is unavailable without a client
             await runtime2.start_turn("sess_2", THREAD, "hi")
         assert follower2.follow_calls == []
+
+    asyncio.run(run())
+
+
+def test_runtime_recovers_when_writer_lock_appears_after_preflight() -> None:
+    async def run() -> None:
+        class _NoOwnerFollower:
+            def __init__(self) -> None:
+                self.follow_calls: list[tuple[str, int | None]] = []
+
+            async def follow(
+                self,
+                thread_id: str,
+                *,
+                discovery_timeout_ms: int | None = None,
+            ) -> FollowedThread:
+                self.follow_calls.append((thread_id, discovery_timeout_ms))
+                return FollowedThread(
+                    thread_id=thread_id,
+                    status="no_owner",
+                    error="no-client-found",
+                )
+
+            def get(self, thread_id: str) -> FollowedThread | None:
+                return None
+
+        follower = _NoOwnerFollower()
+        runtime = CodexRuntime(
+            config=RuntimeConfig(runtime="codex", revision=3, values={"codexHome": "/x"}),
+            host=_Host(),
+            client=None,
+            ipc=_Client(),  # type: ignore[arg-type]
+            ipc_service=_Service(follower, held=False),  # type: ignore[arg-type]
+        )
+
+        class _Turns:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            async def start_turn(self, **kwargs):
+                self.calls.append(kwargs["content"])
+                if len(self.calls) == 1:
+                    raise RuntimeConflictError(
+                        "thread thread_1 already has an active writer"
+                    )
+                return RuntimeOperationResult(
+                    ok=True,
+                    result={"externalSessionId": THREAD},
+                )
+
+        turns = _Turns()
+        runtime._turns = turns  # type: ignore[assignment]
+        result = await runtime.start_turn("sess_1", THREAD, "send once")
+
+        assert result.ok
+        assert turns.calls == ["send once", "send once"]
+        assert follower.follow_calls == [(THREAD, 3000)]
 
     asyncio.run(run())
 
