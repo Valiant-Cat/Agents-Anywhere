@@ -8,6 +8,7 @@ struct SessionTimelineRow: View, Equatable {
     var cwd: String?
     let disclosures: TimelineDisclosureState
     let onFile: (String) -> Void
+    var flattenedProcess: Bool = false
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
     @State private var serverDeliveryIssue: String?
 
@@ -15,6 +16,7 @@ struct SessionTimelineRow: View, Equatable {
     /// comparison only stops sibling invalidations from reaching every row.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row === rhs.row && lhs.chat === rhs.chat && lhs.cwd == rhs.cwd && lhs.disclosures === rhs.disclosures
+            && lhs.flattenedProcess == rhs.flattenedProcess
     }
 
     var body: some View {
@@ -49,7 +51,8 @@ struct SessionTimelineRow: View, Equatable {
                     }
                 }
             default:
-                SessionTimelineEventView(row: row, cwd: cwd, disclosures: disclosures, onFile: onFile)
+                SessionTimelineEventView(row: row, cwd: cwd, disclosures: disclosures, onFile: onFile,
+                    flattenedProcess: flattenedProcess)
 
             }
         }

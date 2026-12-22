@@ -90,8 +90,8 @@ final class SessionChatModel {
         guard session.runtime.state?.status == .running, let user = activeTaskUser else { return nil }
         return V2Timestamp.date(user.createdAt)
     }
-    /// The elapsed clock replaces the typing dots only after the current turn
-    /// has visible assistant text, reasoning or tool activity.
+    /// Runtime work moves into a live process fold once visible. This flag
+    /// also drives the compact fallback when no process fold owns the wait.
     var showsActiveTaskElapsed: Bool {
         guard activeTaskStartedAt != nil, !showsAssistantTypingIndicator,
               let user = activeTaskUser,
@@ -108,6 +108,19 @@ final class SessionChatModel {
         return timeline.rows[(lastUserIndex + 1)...].contains {
             $0.value.hasAssistantResponseContent
         }
+    }
+    /// The active turn's process block carries its own timing, so the bottom
+    /// fallback stays hidden instead of showing a second status line.
+    func currentProcessGroupID(in groups: [ChatTimelineGroup]) -> String? {
+        guard showsActiveTaskElapsed,
+              let lastUserIndex = timeline.rows.lastIndex(where: {
+                  $0.value.type == .message && $0.value.role == .user
+              })
+        else { return nil }
+        let turnRowIDs = Set(timeline.rows[(lastUserIndex + 1)...].map(\.id))
+        return groups.last { group in
+            group.isProcessActivity && group.rows.allSatisfy { turnRowIDs.contains($0.id) }
+        }?.id
     }
     /// The configured instance name, like Web, then its runtime type. Status
     /// copy names the Agent the user chose instead of a generic "Agent".

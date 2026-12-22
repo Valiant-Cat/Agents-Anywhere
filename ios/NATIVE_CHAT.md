@@ -215,11 +215,19 @@ Semantic error and availability colors remain separate from the primary color.
   not re-project historical payloads or subscribe the shell to every row's
   observable fields. Session/New Session pages have equality boundaries that
   isolate sidebar movement while allowing their own observed state to update.
-- Consecutive tools/reasoning/artifacts, child Agent calls and reconnect attempts
-  are grouped. Groups retain the first item's identity while growing, and
-  disclosure state survives streaming updates. Items targeted by active notices
-  remain individually visible. Hidden items, turn markers, duplicate diff
+- Within each user request, all reasoning, tools, file changes, child Agent calls,
+  reconnect retries and intermediate progress messages fold into one process
+  block. User messages, including steering follow-ups, and rows targeted by active
+  notices remain outside and split the surrounding process blocks in timeline
+  order. Groups retain the first item's identity while growing, and disclosure
+  state survives streaming updates. Hidden items, turn markers, duplicate diff
   artifacts and Claude's interruption/no-response sentinels are filtered like Web.
+  While active, the process header shows a spinner, “正在思考” or
+  “正在处理任务”, and an integrated live elapsed clock; completed blocks retain
+  a static elapsed clock. Expanding shows the reasoning text, progress messages
+  and tool details directly inside the same fold instead of introducing nested
+  folds. The final assistant reply always remains a separate item below the
+  process block.
 - Expanded groups align with the timeline without an extra leading inset. Copy
   and Share appear once after each completed reply turn, following Web's grouping
   between user messages. Copy/Share collect that turn's assistant text fragments;
@@ -271,10 +279,13 @@ Semantic error and availability colors remain separate from the primary color.
   bubble looks sent and a three-dot waiting animation appears immediately after
   the latest user turn without waiting for the server echo to enter the timeline;
   the dots carry only the waiting state and disappear once assistant text,
-  reasoning or tool activity arrives. While the Runtime still reports running,
-  a separate compact live elapsed clock remains at the bottom of the timeline,
-  measured from the latest projected user message timestamp and below that
-  assistant content. There is no
+  reasoning or tool activity arrives. Once process activity is visible, its
+  folded header owns the spinner, status copy and live elapsed clock so the
+  timeline never shows an isolated time. When the Runtime still reports running
+  but the current turn has no process block, such as while only reply text is
+  streaming, a compact bottom fallback shows a spinner, the Agent name,
+  “正在处理任务” and the elapsed clock measured from the latest projected user
+  message. The fallback never duplicates an active process block. There is no
   separate pending-confirmation icon or sending/running footer above the composer.
   Tapping timeline
   text or tool-call controls dismisses the composer keyboard without blocking
