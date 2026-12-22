@@ -143,7 +143,7 @@ import Testing
         #expect(!chat.showsAssistantTypingIndicator)
     }
 
-    @Test func activeTaskElapsedUsesLatestProjectedUserMessageWhileRunning() throws {
+    @Test func activeTaskElapsedAppearsOnlyAfterVisibleAssistantContentWhileRunning() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }
         var earlierUser = try itemObject(
@@ -154,15 +154,42 @@ import Testing
             id: "user", order: 2, text: "Question", role: "user", sourceType: "userMessage"
         )
         user["createdAt"] = "2026-09-05T12:00:00Z"
+        let emptyReply = try itemObject(
+            id: "empty-reply", order: 3, text: "", role: "assistant", status: "running"
+        )
         let reply = try itemObject(id: "reply", order: 3, text: "Answer", role: "assistant")
-        let items = [earlierUser, user, reply]
+        var reasoning = try itemObject(id: "reasoning", order: 3, text: "", role: "assistant")
+        reasoning["type"] = "reasoning"
+        reasoning["content"] = ["summaries": [["text": "Thinking"]]]
+        var tool = try itemObject(id: "tool", order: 3)
+        tool["type"] = "tool"
+        tool["content"] = ["name": "shell", "input": ["command": "pwd"]]
+
+        let unfinished = [earlierUser, user]
+        try update(chat, status: .running, items: unfinished)
+        try present(unfinished, in: chat)
+        #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:00:00Z"))
+        #expect(chat.showsAssistantTypingIndicator)
+        #expect(!chat.showsActiveTaskElapsed)
+
+        for item in [emptyReply, reply, reasoning, tool] {
+            let items = [earlierUser, user, item]
+            try update(chat, status: .running, items: items)
+            try present(items, in: chat)
+            if item["id"] as? String == "empty-reply" {
+                #expect(chat.showsAssistantTypingIndicator)
+                #expect(!chat.showsActiveTaskElapsed)
+            } else {
+                #expect(!chat.showsAssistantTypingIndicator)
+                #expect(chat.showsActiveTaskElapsed)
+            }
+        }
 
         for status: V2RuntimeStatus in [.idle, .pending, .waiting] {
-            try update(chat, status: status, items: items)
+            try update(chat, status: status, items: [earlierUser, user, reply])
             #expect(chat.activeTaskStartedAt == nil)
+            #expect(!chat.showsActiveTaskElapsed)
         }
-        try update(chat, status: .running, items: items)
-        #expect(chat.activeTaskStartedAt == V2Timestamp.date("2026-09-05T12:00:00Z"))
     }
 
     @Test func sendingBubbleSuppressesTypingUntilServerAcceptsMessage() throws {
@@ -218,18 +245,22 @@ import Testing
         #expect(chat.session.pendingMessages.isEmpty)
         #expect(chat.timeline.rows.last?.id == "earlier-reply")
         #expect(chat.showsAssistantTypingIndicator)
+        #expect(!chat.showsActiveTaskElapsed)
 
         try present([earlierUser, earlierReply, echo], in: chat)
         #expect(chat.timeline.rows.last?.id == "echo")
         #expect(chat.showsAssistantTypingIndicator)
+        #expect(!chat.showsActiveTaskElapsed)
 
         let reply = try itemObject(
             id: "reply", order: 4, text: "Answer", role: "assistant"
         )
         try update(chat, status: .running, items: [earlierUser, earlierReply, echo, reply])
         #expect(chat.showsAssistantTypingIndicator)
+        #expect(!chat.showsActiveTaskElapsed)
         try present([earlierUser, earlierReply, echo, reply], in: chat)
         #expect(!chat.showsAssistantTypingIndicator)
+        #expect(chat.showsActiveTaskElapsed)
     }
 
     @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {

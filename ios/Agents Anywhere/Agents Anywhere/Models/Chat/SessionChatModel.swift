@@ -87,10 +87,27 @@ final class SessionChatModel {
     /// The active turn starts with the latest server-confirmed user message.
     /// Optimistic local bubbles do not provide an authoritative start time.
     var activeTaskStartedAt: Date? {
-        guard session.runtime.state?.status == .running else { return nil }
-        return session.timeline.reversed().first {
-            $0.value.isVisibleInChat && $0.value.type == .message && $0.value.role == .user
-        }.flatMap { V2Timestamp.date($0.value.createdAt) }
+        guard session.runtime.state?.status == .running, let user = activeTaskUser else { return nil }
+        return V2Timestamp.date(user.createdAt)
+    }
+    /// The elapsed clock replaces the typing dots only after the current turn
+    /// has visible assistant text, reasoning or tool activity.
+    var showsActiveTaskElapsed: Bool {
+        guard activeTaskStartedAt != nil, !showsAssistantTypingIndicator,
+              let user = activeTaskUser,
+              let lastUserIndex = timeline.rows.lastIndex(where: {
+                  $0.value.type == .message && $0.value.role == .user
+              }),
+              timeline.rows[lastUserIndex].id == user.id,
+              !session.pendingMessages.contains(where: { pending in
+                  switch pending.delivery {
+                  case .sending, .accepted, .uncertain: return true
+                  case .confirmed, .queued, .rejected: return false
+                  }
+              }) else { return false }
+        return timeline.rows[(lastUserIndex + 1)...].contains {
+            $0.value.hasAssistantResponseContent
+        }
     }
     /// The configured instance name, like Web, then its runtime type. Status
     /// copy names the Agent the user chose instead of a generic "Agent".
@@ -185,6 +202,11 @@ final class SessionChatModel {
 
     private var connectorOnline: Bool {
         session.metadata?.connectorStatus == .online && session.network.availability != .offline
+    }
+    private var activeTaskUser: V2TimelineItem? {
+        session.timeline.reversed().first {
+            $0.value.isVisibleInChat && $0.value.type == .message && $0.value.role == .user
+        }?.value
     }
     /// The runtime advertises commands at all, even when they cannot run now.
     var offersCommands: Bool { session.isValid && session.runtime.capabilities?.capability(id: "session.commands") != nil }
