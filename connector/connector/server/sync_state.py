@@ -85,11 +85,14 @@ class JsonSyncStateStore(SyncStateStore):
             )
             if not isinstance(value, dict):
                 return None
-            return RuntimeSyncState(
-                fingerprint=_copy_optional_dict(value.get("fingerprint")),
-                cursor=_copy_optional_dict(value.get("cursor")),
-                metadata=_copy_optional_dict(value.get("metadata")),
-            )
+            fingerprint = value.get("fingerprint")
+            cursor = value.get("cursor")
+            metadata = value.get("metadata")
+        return RuntimeSyncState(
+            fingerprint=_copy_optional_dict(fingerprint),
+            cursor=_copy_optional_dict(cursor),
+            metadata=_copy_optional_dict(metadata),
+        )
 
     def set(
         self,
@@ -155,7 +158,7 @@ class JsonSyncStateStore(SyncStateStore):
                 generation = self._generation
                 if generation == self._flushed_generation:
                     return False
-                document = copy.deepcopy(self._document)
+                document = _shallow_document_snapshot(self._document)
             self._write(document)
             with self._lock:
                 self._flushed_generation = generation
@@ -211,6 +214,20 @@ class JsonSyncStateStore(SyncStateStore):
 
 def _copy_optional_dict(value: Any) -> dict[str, Any] | None:
     return copy.deepcopy(value) if isinstance(value, dict) else None
+
+
+def _shallow_document_snapshot(document: dict[str, Any]) -> dict[str, Any]:
+    """Copy only mutable index levels; stored leaf values are never mutated."""
+    return {
+        "version": document["version"],
+        "states": {
+            runtime: {
+                connector_id: dict(connector_states)
+                for connector_id, connector_states in runtime_states.items()
+            }
+            for runtime, runtime_states in document["states"].items()
+        },
+    }
 
 
 def _stored_value_matches(current: Any, next_value: dict[str, Any]) -> bool:

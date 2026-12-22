@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 
 from connector.logging import install_rpc_log_sink, logger
@@ -104,3 +105,40 @@ def test_rpc_log_sink_records_the_exception_traceback() -> None:
     assert exception.startswith("Traceback (most recent call last):")
     assert "in exercise" in exception
     assert exception.rstrip().endswith("ValueError: Batch for a subscription that already ended")
+
+
+def test_rpc_log_sink_keeps_the_event_loop_responsive_and_preserves_order() -> None:
+    async def exercise() -> list[str]:
+        messages: list[str] = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def notify(_method: str, payload: dict[str, Any]) -> None:
+            message = payload["message"]
+            if message == "first":
+                started.set()
+                assert release.wait(timeout=2)
+            messages.append(message)
+
+        sink = install_rpc_log_sink(notify, level="INFO")
+        try:
+            logger.info("first")
+            logger.info("second")
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.005)
+            assert started.is_set()
+
+            ticked = asyncio.Event()
+            asyncio.get_running_loop().call_soon(ticked.set)
+            await asyncio.wait_for(ticked.wait(), timeout=0.5)
+            assert messages == []
+
+            release.set()
+        finally:
+            release.set()
+            await sink.close()
+        return messages
+
+    assert asyncio.run(exercise()) == ["first", "second"]

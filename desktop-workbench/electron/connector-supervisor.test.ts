@@ -351,7 +351,7 @@ test("runtime logs retain central sequences, paginate and export without a secon
   } finally { await supervisor.shutdown(); }
 });
 
-function supervisorFixture(root: string, options: { packaged?: boolean; onOwnership?: (state: OwnershipState) => void; connectControl?: () => Promise<ConnectorChannel> } = {}) {
+function supervisorFixture(root: string, options: { packaged?: boolean; onOwnership?: (state: OwnershipState) => void; onLog?: (entry: ConnectorLogEntry) => void; connectControl?: () => Promise<ConnectorChannel> } = {}) {
   fs.writeFileSync(path.join(root, "pyproject.toml"), "");
   fs.mkdirSync(path.join(root, "connector"), { recursive: true });
   fs.writeFileSync(path.join(root, "connector", "cli.py"), "");
@@ -364,7 +364,7 @@ function supervisorFixture(root: string, options: { packaged?: boolean; onOwners
     packaged: options.packaged ?? false, homePath: root, shellEnvironment: {}, settings,
     binding: new DesktopBindingStore(path.join(root, "binding.json")),
     logs: new ConnectorLogStore(path.join(root, "logs"), () => settings.get()),
-    onOwnership: options.onOwnership, onState: () => {}, onLog: () => {},
+    onOwnership: options.onOwnership, onState: () => {}, onLog: options.onLog ?? (() => {}),
     connectControl: options.connectControl ?? (async () => fakeChannel()),
   });
 }
@@ -390,6 +390,7 @@ test("health checks rebuild a live but unresponsive Connector and tolerate trans
     serverUrl: "https://example.test", connectorId: "desktop-id", connectorToken: "private-token",
   }));
   const channel = fakeChannel();
+  const logs: string[] = [];
   let failing = false;
   let probes = 0;
   let connections = 0;
@@ -400,6 +401,7 @@ test("health checks rebuild a live but unresponsive Connector and tolerate trans
     return { running: true, authFailed: false };
   };
   const supervisor = supervisorFixture(root, {
+    onLog: entry => logs.push(entry.message),
     connectControl: async () => ++connections === 1 ? channel : fakeChannel(),
   });
   t.mock.timers.enable({ apis: ["setInterval"] });
@@ -412,6 +414,10 @@ test("health checks rebuild a live but unresponsive Connector and tolerate trans
     failing = true;
     await probe();
     assert.equal(connections, 1, "one failed check must not kill the process");
+    assert.ok(
+      logs.some(message => message.includes("Connector control health check failed (1/2): No instances registered for aa.local.v2.Control")),
+      "the first transient failure records the concrete control error",
+    );
     failing = false;
     await probe();
     failing = true;

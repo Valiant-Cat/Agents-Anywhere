@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,6 +32,7 @@ from connector.server.pairing import (
 )
 
 ControlNotifier = Callable[[str, Any], Awaitable[None]]
+CONFIG_PROBE_WARN_SECONDS = 1.0
 
 
 class ConnectorBusyError(RuntimeError):
@@ -79,7 +81,7 @@ class ConnectorController:
         logger.info("device settings updated settings={}", settings)
         await self._emit_state()
 
-    def get_state(self, _params: Any = None) -> dict[str, Any]:
+    def _state_snapshot(self, *, has_config: bool) -> dict[str, Any]:
         return {
             "status": self._status(),
             "running": self._runtime_task is not None and not self._runtime_task.done(),
@@ -88,9 +90,34 @@ class ConnectorController:
             "lastError": self._last_error,
             "configPath": str(self.config_path),
             "runtimePath": str(self.runtime_path),
-            "hasConfig": self.config_path.exists(),
+            "hasConfig": has_config,
             "deviceSettings": dict(self._device_settings) if self._device_settings is not None else None,
         }
+
+    def get_state(
+        self,
+        _params: Any = None,
+        *,
+        has_config: bool | None = None,
+    ) -> dict[str, Any]:
+        if has_config is None:
+            has_config = self.config_path.exists()
+        return self._state_snapshot(has_config=has_config)
+
+    async def probe_config_async(self) -> bool:
+        started_at = time.monotonic()
+        try:
+            return await asyncio.to_thread(self.config_path.exists)
+        finally:
+            elapsed = time.monotonic() - started_at
+            if elapsed >= CONFIG_PROBE_WARN_SECONDS:
+                logger.warning(
+                    "connector config probe completed slowly elapsed_ms={:.1f}",
+                    elapsed * 1000,
+                )
+
+    async def get_state_async(self, _params: Any = None) -> dict[str, Any]:
+        return self._state_snapshot(has_config=await self.probe_config_async())
 
     def get_paths(self, _params: Any = None) -> dict[str, str]:
         return {
@@ -99,11 +126,11 @@ class ConnectorController:
             "runtimePath": str(self.runtime_path),
         }
 
-    def acquire_ownership(self, _params: Any = None) -> dict[str, Any]:
+    async def acquire_ownership(self, _params: Any = None) -> dict[str, Any]:
         """Reserve this Connector before provisioning; conflicts remain RPC errors."""
         self._ensure_open()
         self.lease.claim()
-        return self.get_state()
+        return await self.get_state_async()
 
     def get_config(self, _params: Any = None) -> dict[str, Any]:
         if not self.config_path.exists():
@@ -140,7 +167,7 @@ class ConnectorController:
         """Start while holding the lifecycle lock; also used by restart and pairing."""
         if self._runtime_task is not None and not self._runtime_task.done():
             if not self._runtime_task.cancelling():
-                return self.get_state()
+                return await self.get_state_async()
             await self._stop_runtime()
             self._ensure_open()
 
@@ -159,8 +186,7 @@ class ConnectorController:
             raise
         self._runtime_task = asyncio.create_task(self._run_runtime(config))
         logger.info("starting connector runtime")
-        await self._emit_state()
-        return self.get_state()
+        return await self._emit_state()
 
     async def stop(self, _params: Any = None) -> dict[str, Any]:
         async with self._lifecycle_change():
@@ -180,8 +206,7 @@ class ConnectorController:
         if self._runtime_task is task:
             self._runtime_task = None
         logger.info("stopped connector runtime")
-        await self._emit_state()
-        return self.get_state()
+        return await self._emit_state()
 
     async def restart(self, params: Any = None) -> dict[str, Any]:
         async with self._lifecycle_change():
@@ -352,8 +377,10 @@ class ConnectorController:
             return "error"
         return "stopped"
 
-    async def _emit_state(self) -> None:
-        await self._notify("connector/state", self.get_state())
+    async def _emit_state(self) -> dict[str, Any]:
+        state = await self.get_state_async()
+        await self._notify("connector/state", state)
+        return state
 
     async def _emit_pairing(self, payload: dict[str, Any]) -> None:
         await self._notify("connector/pairing", payload)

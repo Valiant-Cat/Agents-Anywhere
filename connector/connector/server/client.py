@@ -68,6 +68,7 @@ from connector.server.urls import (
 
 INGEST_ONLY_NOTIFICATION_METHODS = frozenset({"timeline.sync"})
 SYNC_STATE_FLUSH_INTERVAL_SECONDS = 1.0
+HEARTBEAT_LOG_INTERVAL = 30
 
 
 class BackendRpcClient:
@@ -314,8 +315,20 @@ class BackendRpcClient:
                 await self._rpc.close_connection()
 
     async def _read_backend_messages(self, ws, request_session) -> None:
-        async for raw_message in ws:
-            self.start_message(json.loads(raw_message), request_session=request_session)
+        recv = getattr(ws, "recv", None)
+        if callable(recv):
+            while True:
+                raw_message = await recv()
+                self.start_message(
+                    json.loads(raw_message),
+                    request_session=request_session,
+                )
+        else:
+            async for raw_message in ws:
+                self.start_message(
+                    json.loads(raw_message),
+                    request_session=request_session,
+                )
 
     async def _publish_runtime_capabilities(
         self, request_session: ConnectorRequestSession
@@ -374,7 +387,13 @@ class BackendRpcClient:
         # Project only snapshots that survive coalescing. Doing this in the
         # Host recursively copied every intermediate message's entire body.
         if isinstance(params, DeferredServerPayload):
-            params = server_payload_without_turn_data(params)
+            if method == "timeline.sync":
+                params = await asyncio.to_thread(
+                    server_payload_without_turn_data,
+                    params,
+                )
+            else:
+                params = server_payload_without_turn_data(params)
         if notification_requires_ingest(method):
             await self._ingest.enqueue(method, params)
             return
@@ -406,8 +425,16 @@ class BackendRpcClient:
         await self._rpc.send_response(request_id, ok=ok, result=result, error=error)
 
     async def _heartbeat_loop(self) -> None:
+        sent = 0
         while True:
             await self.send_notification("connector.heartbeat", {})
+            sent += 1
+            if sent == 1 or sent % HEARTBEAT_LOG_INTERVAL == 0:
+                logger.info(
+                    "connector heartbeat queued count={} interval_seconds={}",
+                    sent,
+                    self.config.heartbeat_seconds,
+                )
             await asyncio.sleep(self.config.heartbeat_seconds)
 
     async def _sync_state_flush_loop(self) -> None:
@@ -496,9 +523,13 @@ class BackendRpcClient:
         )
 
     async def upload_prepared_download(self, params: dict[str, Any]) -> dict[str, Any]:
+        prepared_path = await asyncio.to_thread(
+            self.local_ops.prepared_download_path,
+            params,
+        )
         return await upload_backend_prepared_download(
             server_url=self.config.server_url,
-            prepared_path=self.local_ops.prepared_download_path(params),
+            prepared_path=prepared_path,
             params=params,
             access_token_provider=self.ensure_access_token,
             http_client_factory=self._new_http_client,

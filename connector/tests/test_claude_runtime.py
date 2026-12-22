@@ -1486,6 +1486,106 @@ async def _test_claude_runtime_local_snapshot_marks_synced_only_after_commit() -
     assert session.synced_revision == session.timeline_revision
 
 
+def test_claude_runtime_local_snapshot_commit_does_not_ack_later_items() -> None:
+    async def run() -> None:
+        runtime = _runtime()
+        session = runtime._session_store.ensure("sess_local_race")
+        first = runtime._timeline.message_item(
+            session=session,
+            turn_id="turn_local_race",
+            role="user",
+            text="first",
+            event="claude.turn.user",
+            client_message_id="client_local_race_1",
+        )
+        runtime._session_store.record_timeline_item(first)
+
+        prepared = await runtime.prepare_session_timeline_sync("sess_local_race")
+        assert prepared.snapshot is not None
+        assert prepared.commit is not None
+
+        second = runtime._timeline.message_item(
+            session=session,
+            turn_id="turn_local_race",
+            role="assistant",
+            text="second",
+            event="claude.turn.assistant",
+        )
+        runtime._session_store.record_timeline_item(second)
+        await prepared.commit()
+
+        assert session.timeline_revision == 2
+        assert session.synced_revision == 1
+        runtime._session_store.mark_synced(
+            "sess_local_race",
+            revision=0,
+        )
+        assert session.synced_revision == 1
+
+    asyncio.run(run())
+
+
+def test_claude_runtime_sdk_history_commit_does_not_ack_live_updates() -> None:
+    async def run() -> None:
+        host = _RecordingHost()
+        external_session_id = "claude_history_live_race"
+        sdk = _HistorySdk(
+            messages={
+                external_session_id: [
+                    SimpleNamespace(
+                        type="user",
+                        uuid="history_live_user",
+                        session_id=external_session_id,
+                        message={"role": "user", "content": "hello"},
+                    ),
+                    SimpleNamespace(
+                        type="assistant",
+                        uuid="history_live_assistant",
+                        session_id=external_session_id,
+                        message={
+                            "role": "assistant",
+                            "content": [{"type": "text", "text": "answer"}],
+                        },
+                    ),
+                ]
+            }
+        )
+        runtime = _runtime(host=host, sdk=sdk)
+        session = runtime._session_store.ensure(
+            "sess_history_live_race",
+            external_session_id,
+        )
+
+        prepared = await runtime.prepare_session_timeline_sync(
+            "sess_history_live_race",
+            external_session_id,
+        )
+        assert prepared is not None
+        assert prepared.snapshot is not None
+        assert prepared.commit is not None
+
+        live_item = runtime._timeline.message_item(
+            session=session,
+            turn_id="turn_live",
+            role="assistant",
+            text="live update",
+            event="claude.turn.assistant",
+        )
+        runtime._session_store.record_timeline_item(live_item)
+        await prepared.commit()
+
+        assert session.timeline_revision == 1
+        assert session.synced_revision == 0
+        assert (
+            host.sync_states[
+                f"claude/history/cursor/{external_session_id}"
+            ]["cursor"]["lastMessageUuid"]
+            == "history_live_assistant"
+        )
+
+    asyncio.run(run())
+
+
 def test_claude_runtime_retries_unsynced_local_snapshot_when_history_is_unchanged() -> (
     None
 ):

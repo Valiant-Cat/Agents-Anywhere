@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 
 import httpx
 import pytest
@@ -62,6 +63,65 @@ def test_network_failure_and_server_503_keep_fifo_for_recovery():
                 "idle",
             ]
             assert not ingest.has_pending
+
+    asyncio.run(run())
+
+
+def test_batch_preparation_runs_off_loop_before_allocating_http_client(monkeypatch):
+    async def run():
+        started = threading.Event()
+        release = threading.Event()
+        resources_allocated = []
+
+        def blocking_prepare(_notifications):
+            started.set()
+            assert release.wait(timeout=2)
+            raise RuntimeError("encoding failed")
+
+        async def token(_force):
+            resources_allocated.append("token")
+            return "token"
+
+        def client_factory(_timeout):
+            resources_allocated.append("client")
+            raise AssertionError("must not allocate before encoding succeeds")
+
+        monkeypatch.setattr(
+            ingest_module,
+            "_prepare_notification_batch",
+            blocking_prepare,
+        )
+        ingest = ConnectorIngestClient(
+            "https://server.test",
+            token,
+            lambda: None,
+            client_factory,
+        )
+        request = asyncio.create_task(
+            ingest._post_batch(
+                [
+                    {
+                        "method": "session.state.updated",
+                        "params": {"sessionId": "session", "status": "idle"},
+                    }
+                ]
+            )
+        )
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.005)
+        assert started.is_set()
+
+        ticked = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ticked.set)
+        await asyncio.wait_for(ticked.wait(), timeout=0.5)
+        assert not request.done()
+
+        release.set()
+        with pytest.raises(RuntimeError, match="encoding failed"):
+            await asyncio.wait_for(request, timeout=2)
+        assert resources_allocated == []
 
     asyncio.run(run())
 

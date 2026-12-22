@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import mimetypes
+import asyncio
 import hashlib
+import mimetypes
 import sys
 from typing import Any
 
@@ -39,6 +40,9 @@ class FileOps:
         return entries
 
     async def prepare_download(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(self._prepare_download, params)
+
+    def _prepare_download(self, params: dict[str, Any]) -> dict[str, Any]:
         root = workspace_root(params)
         path = resolve_path(root, required_string(params, "path"))
         if not path.is_file():
@@ -57,6 +61,9 @@ class FileOps:
         return str(resolve_path(root, required_string(params, "path")))
 
     async def write_file(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(self._write_file, params)
+
+    def _write_file(self, params: dict[str, Any]) -> dict[str, Any]:
         root = workspace_root(params)
         path = resolve_path(root, required_string(params, "path"))
         content_encoding = encoding(params)
@@ -88,6 +95,9 @@ class FileOps:
         }
 
     async def read_text(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(self._read_text, params)
+
+    def _read_text(self, params: dict[str, Any]) -> dict[str, Any]:
         root = workspace_root(params)
         path = resolve_path(root, required_string(params, "path"))
         if not path.is_file():
@@ -113,6 +123,9 @@ class FileOps:
         }
 
     async def read_dir(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(self._read_dir, params)
+
+    def _read_dir(self, params: dict[str, Any]) -> dict[str, Any]:
         root = workspace_root(params)
         raw_path = params.get("path")
         if sys.platform == "win32" and raw_path == "":

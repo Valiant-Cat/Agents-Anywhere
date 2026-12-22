@@ -3750,3 +3750,76 @@ def test_active_recovery_does_not_commit_a_deferred_timeline_replacement():
         commit.assert_awaited_once()
         assert runner._recovered["codex"] == runner._recovery_generation
     asyncio.run(run())
+
+
+def test_session_becoming_active_during_read_downgrades_a_complete_snapshot():
+    from unittest.mock import AsyncMock
+
+    async def run():
+        commit = AsyncMock()
+
+        class Runtime(FakeAgentRuntime):
+            active = False
+
+            async def get_session_state(self, session_id, external_session_id=None):
+                return SessionState(
+                    session_id=session_id,
+                    external_session_id=external_session_id,
+                    runtime="codex",
+                    status="running" if self.active else "idle",
+                )
+
+            async def get_session_notices(self, session_id, external_session_id=None):
+                self.active = True
+                return ()
+
+            async def prepare_session_timeline_sync(
+                self,
+                session_id,
+                external_session_id=None,
+            ):
+                return PreparedSessionTimelineSync(
+                    snapshot=RuntimeTimelineSnapshot(
+                        session_id=session_id,
+                        external_session_id=external_session_id,
+                        runtime="codex",
+                        items=(),
+                        complete=True,
+                    ),
+                    commit=commit,
+                )
+
+        runtime = Runtime()
+        ingest = AsyncMock()
+        runner = RuntimeSyncRunner(
+            config=_client().config,
+            supervisor=FakeRuntimeSupervisor(runtime),
+            host=RecordingRuntimeHost(),
+            preferences_reader=dict,
+            send_notification=unused_notification_sender,
+            ingest_notifications=ingest,
+        )
+        completed = await runner.sync_existing_session(
+            runtime,
+            SessionMeta(
+                session_id="session",
+                external_session_id="external",
+                runtime="codex",
+                metadata={
+                    "sync": {
+                        "changed": True,
+                        "requires_timeline_sync": True,
+                    }
+                },
+            ),
+        )
+
+        assert completed is False
+        commit.assert_not_awaited()
+        notices = ingest.call_args.args[0]
+        timeline = next(
+            notice for notice in notices if notice["method"] == "timeline.sync"
+        )
+        assert timeline["params"]["complete"] is False
+
+    asyncio.run(run())

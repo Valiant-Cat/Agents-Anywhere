@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 
 import pytest
 
@@ -80,3 +81,72 @@ def test_read_dir_reports_final_symlink_target_type_and_path(tmp_path) -> None:
     assert broken_result["targetPath"] == str(missing_target.resolve())
     assert broken_result["targetType"] == "missing"
     assert broken_result["path"] == str(tmp_path.resolve())
+
+
+@pytest.mark.parametrize(
+    ("method_name", "helper_name", "params"),
+    [
+        (
+            "read_dir",
+            "_read_dir",
+            {"root": ".", "path": "."},
+        ),
+        (
+            "read_text",
+            "_read_text",
+            {"root": ".", "path": "notes.txt"},
+        ),
+        (
+            "write_file",
+            "_write_file",
+            {"root": ".", "path": "written.txt", "content": "new"},
+        ),
+        (
+            "prepare_download",
+            "_prepare_download",
+            {"root": ".", "path": "notes.txt"},
+        ),
+    ],
+)
+def test_file_operations_do_not_block_the_event_loop(
+    tmp_path,
+    monkeypatch,
+    method_name,
+    helper_name,
+    params,
+) -> None:
+    (tmp_path / "notes.txt").write_text("existing")
+
+    async def exercise() -> None:
+        started = threading.Event()
+        release = threading.Event()
+        original = getattr(FileOps, helper_name)
+
+        def blocking(self, call_params):
+            started.set()
+            assert release.wait(timeout=2)
+            return original(self, call_params)
+
+        monkeypatch.setattr(FileOps, helper_name, blocking)
+        operation = asyncio.create_task(
+            getattr(FileOps(), method_name)(
+                {**params, "root": str(tmp_path)}
+            )
+        )
+
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.005)
+        assert started.is_set(), "file operation did not start in a worker thread"
+
+        ticked = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ticked.set)
+        await asyncio.wait_for(ticked.wait(), timeout=0.5)
+        assert not operation.done()
+
+        release.set()
+        result = await asyncio.wait_for(operation, timeout=2)
+        assert "path" in result
+
+    asyncio.run(exercise())

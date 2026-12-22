@@ -4,14 +4,16 @@ import asyncio
 import io
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
-from connector.mesh.host import serve_host
-from connector.mesh.hub import DSH_SYNC_SERVICE, LocalHub
-from connector.mesh.logs import LogEntry
 from meshcall import Mesh, MeshCallError, Router
 from pydantic import BaseModel, ConfigDict
+
+from connector.mesh.host import MainLoopWatchdog, serve_host
+from connector.mesh.hub import DSH_SYNC_SERVICE, LocalHub
+from connector.mesh.logs import LogEntry
 
 
 class Params(BaseModel):
@@ -71,6 +73,34 @@ def test_hub_keys_are_random_per_process_and_scoped_by_role() -> None:
     assert entries["host"]["roles"] == ["client"]
     assert entries["dsh-bridge"]["register"] == ["aa.dsh.v2.Bridge"]
     assert all(first.key(role) not in json.dumps(entries) for role in entries)
+
+
+def test_main_loop_watchdog_dumps_threads_only_after_a_stall(tmp_path) -> None:
+    healthy_output = tmp_path / "healthy.txt"
+    with healthy_output.open("w+", encoding="utf-8") as stream:
+        watchdog = MainLoopWatchdog(stall_seconds=0.05, output=stream)
+        watchdog.start()
+        try:
+            for _ in range(6):
+                time.sleep(0.02)
+                watchdog.beat()
+        finally:
+            watchdog.stop()
+        stream.flush()
+    assert healthy_output.read_text(encoding="utf-8") == ""
+
+    stalled_output = tmp_path / "stalled.txt"
+    with stalled_output.open("w+", encoding="utf-8") as stream:
+        watchdog = MainLoopWatchdog(stall_seconds=0.05, output=stream)
+        watchdog.start()
+        try:
+            time.sleep(0.2)
+        finally:
+            watchdog.stop()
+        stream.flush()
+    dumped = stalled_output.read_text(encoding="utf-8")
+    assert "Connector main loop stalled" in dumped
+    assert dumped.count("most recent call first") >= 2
 
 
 def test_bridge_log_rpc_persists_deduplicates_and_enforces_role_permissions(tmp_path) -> None:

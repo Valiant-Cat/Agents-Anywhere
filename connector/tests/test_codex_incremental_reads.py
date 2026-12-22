@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 from test_codex_runtime import FakeCodexClient, _config
 
-from connector.runtime_protocol import RuntimeInvalidRequestError
+from connector.runtime_protocol import RuntimeInvalidRequestError, SessionState
 from connector.runtimes.codex.runtime import CodexRuntime
 from connector.runtimes.codex.sdk.runtime_client import CodexThreadTurnsPage
 from connector.runtimes.codex.sessions import history_index as codex_history_index
@@ -172,6 +172,69 @@ def test_owned_native_in_progress_turn_is_exposed_as_running_when_index_lags(
         assert state.metadata["source"] == "codex.thread_history.state"
         assert state.metadata["turn_id"] == "turn_1"
         assert state.metadata["native_activity_evidence"] == "owner"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stage", ["native_activity", "selections"])
+def test_cold_state_read_keeps_a_live_update_that_arrives_while_reading(
+    tmp_path,
+    monkeypatch,
+    stage,
+):
+    async def run():
+        client = NativeHistory(tmp_path / "native", count=1)
+        runtime, _, _ = boot(tmp_path / "checkpoint.json", client)
+        reader = runtime._session_reader
+        session_id = "sess_live"
+        external_session_id = "thread_1"
+        if stage == "native_activity":
+            await reader.session_states.update(
+                session_id,
+                external_session_id,
+                status="idle",
+            )
+
+        async def record_live_state() -> None:
+            await reader.session_states.update(
+                session_id,
+                external_session_id,
+                status="running",
+                metadata={"turn_id": "turn_live"},
+            )
+
+        async def read_native_activity(_reader, _external_session_id):
+            if stage == "native_activity":
+                await record_live_state()
+
+        async def read_session_selections(_reader, _external_session_id):
+            await record_live_state()
+            return {}
+
+        monkeypatch.setattr(
+            type(reader),
+            "_read_native_activity",
+            read_native_activity,
+        )
+        monkeypatch.setattr(
+            type(reader),
+            "_read_session_selections",
+            read_session_selections,
+        )
+
+        state = await reader.get_session_state(
+            session_id,
+            external_session_id,
+        )
+
+        assert state is not None
+        assert state == SessionState(
+            session_id=session_id,
+            external_session_id=external_session_id,
+            runtime="codex",
+            status="running",
+            metadata={"turn_id": "turn_live"},
+        )
 
     asyncio.run(run())
 

@@ -6,7 +6,7 @@ import json
 import random
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -65,6 +65,7 @@ TIMELINE_REJECTION_BACKOFF_MAX_SECONDS = 6 * 3600.0
 class _InventoryReport:
     fingerprint: str
     reconcile_at: float
+    recovery_generation: int
 
 
 @dataclass(frozen=True)
@@ -166,7 +167,9 @@ class RuntimeSyncRunner:
                 source_in_inventory = runtime.supports_complete_session_inventory()
                 if source_in_inventory:
                     sessions = await self._read_unchanged_inventory(
-                        runtime, runtime_id
+                        runtime,
+                        runtime_id,
+                        recovery_generation=recovery_generation,
                     )
                     if sessions is None:
                         inventory_scan_token = secrets.token_hex(16)
@@ -241,24 +244,29 @@ class RuntimeSyncRunner:
                         failed = True
                         continue
                 if inventory_scan_token is not None:
+                    inventory_complete = await asyncio.to_thread(
+                        _inventory_complete_notification,
+                        runtime_type,
+                        scoped_runtime_id,
+                        inventory_scan_token,
+                        sessions,
+                        complete=True,
+                    )
                     await self._ingest_scanner_notifications(
-                        [
-                            _inventory_complete_notification(
-                                runtime_type,
-                                scoped_runtime_id,
-                                inventory_scan_token,
-                                sessions,
-                                complete=True,
-                            )
-                        ]
+                        [inventory_complete]
+                    )
+                    fingerprint = await asyncio.to_thread(
+                        _inventory_fingerprint,
+                        sessions,
                     )
                     self._inventory_reports[runtime_id] = _InventoryReport(
-                        fingerprint=_inventory_fingerprint(sessions),
+                        fingerprint=fingerprint,
                         reconcile_at=time.monotonic()
                         + INVENTORY_RECONCILE_SECONDS
                         * random.uniform(
                             1 - SYNC_INTERVAL_JITTER, 1 + SYNC_INTERVAL_JITTER
                         ),
+                        recovery_generation=recovery_generation,
                     )
                 if not failed and not recovery_deferred:
                     self._recovered[runtime_id] = recovery_generation
@@ -292,7 +300,11 @@ class RuntimeSyncRunner:
                 logger.exception("history scanner sync state flush failed")
 
     async def _read_unchanged_inventory(
-        self, runtime: AgentRuntime, runtime_id: str
+        self,
+        runtime: AgentRuntime,
+        runtime_id: str,
+        *,
+        recovery_generation: int,
     ) -> tuple[SessionMeta, ...] | None:
         """Return the inventory when the Server already has it, otherwise ``None``.
 
@@ -301,13 +313,29 @@ class RuntimeSyncRunner:
         again under a new scan rather than reported from this read.
         """
         report = self._inventory_reports.get(runtime_id)
-        if report is None or time.monotonic() >= report.reconcile_at:
+        if (
+            report is None
+            or report.recovery_generation != recovery_generation
+            or self._recovery_generation != recovery_generation
+            or time.monotonic() >= report.reconcile_at
+        ):
             return None
         sessions = await runtime.list_complete_session_inventory(
             page_size=100,
             force=False,
         )
-        return sessions if _inventory_fingerprint(sessions) == report.fingerprint else None
+        if (
+            report.recovery_generation != recovery_generation
+            or self._recovery_generation != recovery_generation
+        ):
+            return None
+        fingerprint = await asyncio.to_thread(_inventory_fingerprint, sessions)
+        if (
+            report.recovery_generation != recovery_generation
+            or self._recovery_generation != recovery_generation
+        ):
+            return None
+        return sessions if fingerprint == report.fingerprint else None
 
     async def _begin_inventory(
         self,
@@ -325,16 +353,16 @@ class RuntimeSyncRunner:
                 force=False,
             )
         except Exception:
+            complete = await asyncio.to_thread(
+                _inventory_complete_notification,
+                runtime_type,
+                runtime_id,
+                scan_token,
+                (),
+                complete=False,
+            )
             await self._ingest_scanner_notifications(
-                [
-                    _inventory_complete_notification(
-                        runtime_type,
-                        runtime_id,
-                        scan_token,
-                        (),
-                        complete=False,
-                    )
-                ]
+                [complete]
             )
             raise
 
@@ -473,13 +501,21 @@ class RuntimeSyncRunner:
                 snapshot.complete,
                 read_elapsed_ms,
             )
-        deferred_replacement = recovering and active and snapshot is not None and snapshot.complete
-        if recovering and active and snapshot is not None:
-            snapshot = replace(snapshot, complete=False)
         notices = await runtime.get_session_notices(
             session.session_id,
             session.external_session_id,
         )
+        if snapshot is not None and snapshot.complete and not active:
+            refreshed = await runtime.get_session_state(
+                session.session_id,
+                session.external_session_id,
+            )
+            if refreshed is not None and refreshed.status in ACTIVE_SESSION_STATUSES:
+                active = True
+                state = refreshed
+        deferred_replacement = active and snapshot is not None and snapshot.complete
+        if deferred_replacement and snapshot is not None:
+            snapshot = replace(snapshot, complete=False)
         trailing = []
         if state is not None:
             trailing.append(_session_state_notification(state))
@@ -494,20 +530,20 @@ class RuntimeSyncRunner:
                 snapshot.runtime_id or session.runtime_id or snapshot.runtime,
                 snapshot.session_id,
                 {key: value for key, value in meta.items() if key not in {"runtime", "runtimeId", "sessionId"}},
-                _timeline_sync_items(snapshot, fallback_item_time=session.ordering_time),
+                _iter_timeline_sync_items(
+                    snapshot,
+                    fallback_item_time=session.ordering_time,
+                ),
                 complete=snapshot.complete,
                 trailing=trailing,
             )
         else:
-            notifications = [_session_meta_notification(session)]
-            if snapshot is not None:
-                notifications.append(
-                    _timeline_sync_notification(
-                        snapshot,
-                        fallback_item_time=session.ordering_time,
-                    )
-                )
-            notifications.extend(trailing)
+            notifications = await asyncio.to_thread(
+                _session_timeline_notifications,
+                session,
+                snapshot,
+                trailing,
+            )
             await self._ingest_scanner_notifications(notifications)
         publish_elapsed_ms = (time.monotonic() - publish_started_at) * 1000
         if prepared is not None and prepared.commit is not None and not deferred_replacement:
@@ -811,15 +847,43 @@ def _permanently_rejected(error: Exception) -> bool:
     return False
 
 
+def _iter_timeline_sync_items(
+    snapshot: RuntimeTimelineSnapshot,
+    fallback_item_time: str | None = None,
+) -> Iterator[dict[str, Any]]:
+    for item in snapshot.items:
+        if item.type in {"turn.start", "turn.end"}:
+            continue
+        yield _runtime_timeline_item_payload(item, fallback_time=fallback_item_time)
+
+
 def _timeline_sync_items(
     snapshot: RuntimeTimelineSnapshot,
     fallback_item_time: str | None = None,
 ) -> list[dict[str, Any]]:
-    return [
-        _runtime_timeline_item_payload(item, fallback_time=fallback_item_time)
-        for item in snapshot.items
-        if item.type not in {"turn.start", "turn.end"}
-    ]
+    return list(
+        _iter_timeline_sync_items(
+            snapshot,
+            fallback_item_time=fallback_item_time,
+        )
+    )
+
+
+def _session_timeline_notifications(
+    session: SessionMeta,
+    snapshot: RuntimeTimelineSnapshot | None,
+    trailing: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    notifications = [_session_meta_notification(session)]
+    if snapshot is not None:
+        notifications.append(
+            _timeline_sync_notification(
+                snapshot,
+                fallback_item_time=session.ordering_time,
+            )
+        )
+    notifications.extend(trailing)
+    return notifications
 
 
 def _timeline_sync_notification(

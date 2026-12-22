@@ -762,7 +762,11 @@ export class ConnectorSupervisor {
           failures = 0;
         } catch (error) {
           if (controller.signal.aborted || this.rpcProcess !== child || this.shuttingDown || this.maintenance || !this.keepRuntimeRunning || this.state.authFailed) return;
-          if (++failures < 2) return;
+          const failure = ++failures;
+          if (failure < 2) {
+            this.log({ level: "WARNING", message: `Connector control health check failed (${failure}/2): ${errorMessage(error)}` });
+            return;
+          }
           this.log({ level: "WARNING", message: `Connector control service is unresponsive; restarting RPC: ${errorMessage(error)}` });
           await this.terminateRpcProcess();
         } finally {

@@ -24,6 +24,7 @@ from connector.runtime_protocol import (
 from connector.runtime_protocol.host import RuntimeHostClient
 from connector.runtime_protocol.models import (
     PreparedSessionTimelineSync,
+    RuntimeTimelineItem,
     RuntimeTimelineSnapshot,
     SessionMeta,
     SessionState,
@@ -57,7 +58,6 @@ from connector.runtimes.codex.timeline.order import (
     TimelineOrder,
     checkpoint_order,
     is_append_only,
-    timeline_order,
 )
 
 ListModelCatalog = Callable[[str | None, int], Awaitable[RuntimeModelCatalog]]
@@ -317,13 +317,13 @@ class CodexSessionReader:
         else:
             items = tuple(item for item in snapshot.items if item.type not in {"turn.start", "turn.end"})
         fingerprints = dict(prefix)
-        fingerprints.update({
-            item.id: hashlib.sha256(json.dumps(asdict(item), sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-            for item in items
-        })
+        item_fingerprints, current_order = await asyncer.asyncify(
+            _timeline_fingerprints_and_order
+        )(items)
+        fingerprints.update(item_fingerprints)
         # An indexed read returns only the changed tail. Preserve the explicit
         # order of its acknowledged prefix instead of relying on dict key order.
-        order = tuple(entry for entry in old_order if entry[0] in prefix) + timeline_order(items)
+        order = tuple(entry for entry in old_order if entry[0] in prefix) + current_order
         reordered = valid and not is_append_only(old_order, order)
         replacement = (
             self.client is not None
@@ -334,9 +334,10 @@ class CodexSessionReader:
             # A replacement must contain the entire surviving timeline, not just its tail.
             snapshot = await self.get_session_snapshot(session_id, external_session_id)
             items = tuple(item for item in snapshot.items if item.type not in {"turn.start", "turn.end"})
-            fingerprints = {item.id: hashlib.sha256(json.dumps(asdict(item), sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest() for item in items}
+            fingerprints, order = await asyncer.asyncify(
+                _timeline_fingerprints_and_order
+            )(items)
             read_state = None
-            order = timeline_order(items)
         delta = items if not valid or replacement else tuple(item for item in items if old_items.get(item.id) != fingerprints[item.id])
         prepared_snapshot = replace(snapshot, items=delta, complete=bool(replacement)) if snapshot is not None and (delta or replacement) else None
         async def commit() -> None:
@@ -368,7 +369,7 @@ class CodexSessionReader:
                 )
             except RuntimeInvalidRequestError:
                 return None
-            thread = _thread_mapping(result.thread)
+            thread = await asyncer.asyncify(_thread_mapping)(result.thread)
         index = await asyncer.asyncify(read_history_index)(thread)
         if index is None:
             return None
@@ -463,6 +464,9 @@ class CodexSessionReader:
                 external_session_id
             )
         native_activity = await self._read_native_activity(external_session_id)
+        latest = self._cached_session_state(session_id, external_session_id)
+        if latest is not cached:
+            cached = latest
         reconciled = reconcile_native_activity(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -476,6 +480,9 @@ class CodexSessionReader:
         if external_session_id is None:
             return None
         selections = await self._read_session_selections(external_session_id)
+        latest = self._cached_session_state(session_id, external_session_id)
+        if latest is not None:
+            return latest
         return await self.session_states.update(
             session_id=session_id,
             external_session_id=external_session_id,
@@ -484,6 +491,18 @@ class CodexSessionReader:
             metadata={"source": "codex.thread/read.state"},
             replace_selections=True,
         )
+
+    def _cached_session_state(
+        self,
+        session_id: str,
+        external_session_id: str | None,
+    ) -> SessionState | None:
+        cached = self.session_states.get(session_id)
+        if cached is None and external_session_id is not None:
+            cached = self.session_states.get_by_external_session_id(
+                external_session_id
+            )
+        return cached
 
     async def _read_native_activity(
         self,
@@ -583,10 +602,9 @@ class CodexSessionReader:
                         metadata={"source": "codex.thread/read.unavailable"},
                     )
                 result = CodexThreadReadResult(thread=observed)
-            self._observed_threads.setdefault(
-                external_session_id,
-                _thread_mapping(result.thread),
-            )
+            if external_session_id not in self._observed_threads:
+                observed = await asyncer.asyncify(_thread_mapping)(result.thread)
+                self._observed_threads.setdefault(external_session_id, observed)
             try:
                 turns_result = await list_thread_turns(external_session_id)
             except RuntimeInvalidRequestError:
@@ -608,11 +626,12 @@ class CodexSessionReader:
                             external_session_id,
                         )
             else:
+                thread = await asyncer.asyncify(thread_with_raw_turns)(
+                    result.thread,
+                    tuple(turns_result.turns),
+                )
                 result = result.__class__(
-                    thread=thread_with_raw_turns(
-                        result.thread,
-                        turns_result.turns,
-                    )
+                    thread=thread
                 )
                 snapshot_source = "codex.thread/turns/list"
         else:
@@ -651,10 +670,9 @@ class CodexSessionReader:
                         "thread_id={}",
                         external_session_id,
                     )
-        self._observed_threads.setdefault(
-            external_session_id,
-            _thread_mapping(result.thread),
-        )
+        if external_session_id not in self._observed_threads:
+            observed = await asyncer.asyncify(_thread_mapping)(result.thread)
+            self._observed_threads.setdefault(external_session_id, observed)
         read_elapsed_ms = (time.monotonic() - started_at) * 1000
         project_started_at = time.monotonic()
         if isinstance(result.thread, Thread) and self.timeline is not None:
@@ -716,9 +734,7 @@ class CodexSessionReader:
         self,
         result: CodexThreadReadResult,
     ) -> CodexThreadReadResult | None:
-        native_history = await asyncer.asyncify(read_native_thread_history)(
-            _thread_mapping(result.thread)
-        )
+        native_history = await asyncer.asyncify(_read_native_history)(result.thread)
         if native_history is None:
             return None
         return CodexThreadReadResult(
@@ -861,6 +877,30 @@ def _thread_mapping(thread: Thread | Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(thread, Thread):
         return thread.model_dump(mode="json", by_alias=True)
     return dict(thread)
+
+
+def _read_native_history(
+    thread: Thread | Mapping[str, Any],
+) -> dict[str, Any] | None:
+    return read_native_thread_history(_thread_mapping(thread))
+
+
+def _timeline_fingerprints_and_order(
+    items: tuple[RuntimeTimelineItem, ...],
+) -> tuple[dict[str, str], TimelineOrder]:
+    fingerprints: dict[str, str] = {}
+    order: list[tuple[str, int]] = []
+    for item in items:
+        fingerprints[item.id] = hashlib.sha256(
+            json.dumps(
+                asdict(item),
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        order.append((item.id, item.order_seq))
+    return fingerprints, tuple(order)
 
 
 def thread_with_raw_turns(

@@ -8,6 +8,7 @@ that launched the Connector (Desktop or the DSH plugin) calls it with the
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal, TypeVar
 
@@ -22,6 +23,7 @@ from meshcall import (
 from pydantic import BaseModel
 
 from connector.control import ConnectorBusyError, ConnectorController
+from connector.logging import logger
 from connector.mesh.events import EventHub, Sequenced, stream_items
 from connector.mesh.hub import CONTROL_SERVICE, run_on_loop
 
@@ -146,7 +148,33 @@ class ControlService:
     @query
     async def getState(self) -> ConnectorState:
         """The runtime's status and the last error it reported."""
-        return ConnectorState.model_validate(await self._run(self._controller.get_state))
+        probe_started_at = time.monotonic()
+        try:
+            has_config = await self._controller.probe_config_async()
+        except MeshCallError:
+            raise
+        except Exception as exc:
+            raise MeshCallError(CONNECTOR_ERROR, str(exc) or exc.__class__.__name__) from exc
+        probe_elapsed_ms = (time.monotonic() - probe_started_at) * 1000
+
+        runtime_started_at = time.monotonic()
+        state = ConnectorState.model_validate(
+            await self._run(
+                lambda: self._controller.get_state(has_config=has_config)
+            )
+        )
+        runtime_elapsed_ms = (time.monotonic() - runtime_started_at) * 1000
+        logger.debug(
+            "control getState completed config_probe_ms={:.1f} runtime_schedule_ms={:.1f}",
+            probe_elapsed_ms,
+            runtime_elapsed_ms,
+        )
+        if runtime_elapsed_ms >= 1000:
+            logger.warning(
+                "control getState delayed waiting for the connector event loop elapsed_ms={:.1f}",
+                runtime_elapsed_ms,
+            )
+        return state
 
     @query
     async def getPaths(self) -> ConnectorPaths:

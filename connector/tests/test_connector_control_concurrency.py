@@ -1,15 +1,58 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from pathlib import Path
 
 import pytest
 from meshcall import MeshCallError, UnavailableError, get_service_contract
 
 from connector.control import ConnectorBusyError, ConnectorController
 from connector.core.config import ConnectorConfig
-from connector.mesh.control import ControlService
+from connector.mesh.control import ControlEvents, ControlService
 from connector.mesh.hub import CONTROL_SERVICE
 from tests.mesh_support import Anything, Params, control_channel
+
+
+def test_control_get_state_does_not_block_on_config_probe(tmp_path, monkeypatch) -> None:
+    async def exercise():
+        config_path = tmp_path / "connector.json"
+        controller = ConnectorController(config_path=config_path)
+        started = threading.Event()
+        release = threading.Event()
+        original_exists = Path.exists
+
+        def slow_exists(path: Path) -> bool:
+            if path == config_path:
+                started.set()
+                assert release.wait(timeout=2)
+            return original_exists(path)
+
+        monkeypatch.setattr(Path, "exists", slow_exists)
+        service = ControlService(
+            controller,
+            ControlEvents(),
+            asyncio.get_running_loop(),
+        )
+        request = asyncio.create_task(service.getState())
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.005)
+        assert started.is_set()
+
+        ticked = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ticked.set)
+        await asyncio.wait_for(ticked.wait(), timeout=0.5)
+        assert not request.done()
+
+        release.set()
+        return await asyncio.wait_for(request, timeout=2)
+
+    state = asyncio.run(exercise())
+
+    assert state.status == "stopped"
+    assert state.hasConfig is False
 
 
 def test_concurrent_rpc_restart_is_rejected_without_a_second_restart(tmp_path):

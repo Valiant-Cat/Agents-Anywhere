@@ -14,8 +14,10 @@ class ClaudeTimelineActivityHandler:
 
     async def timeline_item_upsert(self, item: RuntimeTimelineItem) -> None:
         self.session_store.record_timeline_item(item)
+        session = self.session_store.get(item.session_id)
+        revision = session.timeline_revision if session is not None else None
         await self.host.timeline_item_upsert(item)
-        self.session_store.mark_synced(item.session_id)
+        self.session_store.mark_synced(item.session_id, revision=revision)
 
     async def timeline_sync(
         self,

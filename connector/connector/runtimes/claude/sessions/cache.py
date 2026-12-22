@@ -88,10 +88,17 @@ class ClaudeSessionStore:
         self,
         session_id: str,
         external_session_id: str | None = None,
+        *,
+        revision: int | None = None,
     ) -> None:
         session = self.get(session_id, external_session_id)
         if session is not None:
-            session.synced_revision = session.timeline_revision
+            target = (
+                session.timeline_revision
+                if revision is None
+                else min(revision, session.timeline_revision)
+            )
+            session.synced_revision = max(session.synced_revision, target)
 
     def list_sessions(self, limit: int = 100) -> tuple[SessionMeta, ...]:
         sessions = sorted(

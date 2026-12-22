@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -172,6 +173,48 @@ def test_history_above_the_ingress_limit_is_uploaded_in_pages():
         assert methods.count("session.meta.upsert") == 1
         assert methods.count("session.state.updated") == 1
         assert harness.runtime.commits == ["sess_big"]
+
+    asyncio.run(run())
+
+
+def test_snapshot_items_are_generated_off_the_event_loop(monkeypatch):
+    async def run() -> None:
+        harness = _Harness({"sess_stream": [_item("sess_stream", 0, 100)]})
+        original_payload = runtime_sync._runtime_timeline_item_payload
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocking_payload(item, fallback_time=None):
+            started.set()
+            assert release.wait(timeout=2)
+            return original_payload(item, fallback_time=fallback_time)
+
+        monkeypatch.setattr(
+            runtime_sync,
+            "_runtime_timeline_item_payload",
+            blocking_payload,
+        )
+        async with harness.http:
+            request = asyncio.create_task(
+                harness.runner.sync_existing_session(
+                    harness.runtime,
+                    _meta("sess_stream"),
+                )
+            )
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.005)
+            assert started.is_set()
+
+            ticked = asyncio.Event()
+            asyncio.get_running_loop().call_soon(ticked.set)
+            await asyncio.wait_for(ticked.wait(), timeout=0.5)
+            assert not request.done()
+
+            release.set()
+            await asyncio.wait_for(request, timeout=2)
+        assert harness.runtime.commits == ["sess_stream"]
 
     asyncio.run(run())
 

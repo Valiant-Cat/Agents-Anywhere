@@ -83,9 +83,10 @@ class ClaudeHistorySyncer:
     ) -> PreparedSessionTimelineSync | None:
         if external_session_id is None:
             snapshot = self.session_store.snapshot(session_id=session_id)
+            revision = _snapshot_revision(snapshot)
 
             async def commit_local_snapshot() -> None:
-                self.session_store.mark_synced(session_id)
+                self.session_store.mark_synced(session_id, revision=revision)
 
             return PreparedSessionTimelineSync(
                 snapshot=snapshot,
@@ -108,9 +109,14 @@ class ClaudeHistorySyncer:
                 session_id=session_id,
                 external_session_id=external_session_id,
             )
+            revision = _snapshot_revision(snapshot)
 
             async def commit_local_retry() -> None:
-                self.session_store.mark_synced(session_id, external_session_id)
+                self.session_store.mark_synced(
+                    session_id,
+                    external_session_id,
+                    revision=revision,
+                )
 
             return PreparedSessionTimelineSync(
                 snapshot=snapshot,
@@ -128,24 +134,22 @@ class ClaudeHistorySyncer:
                 f"Claude history sync failed for session {external_session_id}"
             ) from exc
 
-        cursor = cursor_for(info, messages)
         previous_cursor = await self.cursor_store.read(external_session_id)
-        if previous_cursor == cursor:
+        session, cursor, sync_messages, visible_messages, changed = (
+            await asyncer.asyncify(_prepare_history_sync)(
+                session_id,
+                external_session_id,
+                info,
+                messages,
+                previous_cursor,
+            )
+        )
+        if not changed:
             return PreparedSessionTimelineSync(
                 snapshot=None,
                 commit=self.session_sync_commit(pending_session_sync),
             )
 
-        if previous_cursor is None:
-            sync_messages = messages
-        else:
-            sync_messages = messages_after_cursor(messages, previous_cursor)
-        visible_messages = _without_maintenance_messages(messages)
-        visible_ids = {id(message) for message in visible_messages}
-        sync_messages = tuple(
-            message for message in sync_messages if id(message) in visible_ids
-        )
-        session = _history_session(session_id, external_session_id, info)
         tool_call_lookup, ignored_task_tool_use_ids = await asyncer.asyncify(
             _history_tool_call_context
         )(
@@ -183,7 +187,6 @@ class ClaudeHistorySyncer:
             await self.cursor_store.write(external_session_id, cursor)
             if pending_session_sync is not None:
                 await self.sync_states.commit(pending_session_sync)
-            self.session_store.mark_synced(session_id, external_session_id)
 
         return PreparedSessionTimelineSync(snapshot=snapshot, commit=commit)
 
@@ -232,3 +235,34 @@ def _history_session(
             _sdk_session_metadata(info).get("last_modified")
         ),
     )
+
+
+def _snapshot_revision(snapshot: RuntimeTimelineSnapshot) -> int | None:
+    marker = snapshot.metadata.get("marker")
+    try:
+        return int(marker) if marker is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _prepare_history_sync(
+    session_id: str,
+    external_session_id: str,
+    info: object | None,
+    messages: tuple[object, ...],
+    previous_cursor: object | None,
+):
+    session = _history_session(session_id, external_session_id, info)
+    cursor = cursor_for(info, messages)
+    if previous_cursor == cursor:
+        return session, cursor, (), (), False
+    if previous_cursor is None:
+        sync_messages = messages
+    else:
+        sync_messages = messages_after_cursor(messages, previous_cursor)  # type: ignore[arg-type]
+    visible_messages = _without_maintenance_messages(messages)
+    visible_ids = {id(message) for message in visible_messages}
+    sync_messages = tuple(
+        message for message in sync_messages if id(message) in visible_ids
+    )
+    return session, cursor, sync_messages, visible_messages, True

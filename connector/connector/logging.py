@@ -3,15 +3,17 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import queue
 import sys
+import threading
 import traceback
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from loguru import logger
 
-# Loguru calls sinks from whichever thread logged, so a synchronous, thread-safe
-# notifier is preferred; a coroutine notifier needs a running loop there.
+# Connector logging is queued so callers never wait for the durable journal or
+# a slow RPC notifier.
 RpcLogNotifier = Callable[[str, Any], Awaitable[None] | None]
 DEFAULT_LOG_FORMAT = (
     "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
@@ -30,8 +32,19 @@ def configure_connector_logging(*, debug: bool = False) -> None:
 class RpcLogSink:
     def __init__(self, notifier: RpcLogNotifier) -> None:
         self.notifier = notifier
-        self._tasks: set[asyncio.Task[None]] = set()
         self._sink_id: int | None = None
+        self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._state_lock = threading.Lock()
+        self._closed = False
+        try:
+            self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
+        self._writer = threading.Thread(
+            target=self._drain,
+            name="connector-rpc-log",
+            daemon=True,
+        )
 
     def install(
         self,
@@ -44,14 +57,19 @@ class RpcLogSink:
         self._sink_id = logger.add(self._write, level=level, format="{message}", diagnose=False,
                                    filter=lambda record: record["extra"].get("meshcall_service") != "aa.local.v2.Logs"
                                    and not record["message"].startswith("RPC call aa.local.v2.Logs."))
+        self._writer.start()
         return self
 
     async def close(self) -> None:
         if self._sink_id is not None:
             logger.remove(self._sink_id)
             self._sink_id = None
-        if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        with self._state_lock:
+            if not self._closed:
+                self._closed = True
+                self._queue.put(None)
+        if self._writer.is_alive():
+            await asyncio.to_thread(self._writer.join)
 
     def _write(self, message: Any) -> None:
         record = message.record
@@ -69,12 +87,35 @@ class RpcLogSink:
         if exception is not None:
             payload["exception"] = _clip(_format_exception(exception), 16000)
 
-        result = self.notifier("connector/log", payload)
-        if not inspect.isawaitable(result):
-            return
-        task = asyncio.ensure_future(result)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        with self._state_lock:
+            if not self._closed:
+                self._queue.put(("connector/log", payload))
+
+    def _drain(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            method, payload = item
+            try:
+                result = self.notifier(method, payload)
+                if not inspect.isawaitable(result):
+                    continue
+                loop = self._loop
+                if loop is not None and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(
+                        _await_notifier_result(result),
+                        loop,
+                    ).result()
+                else:
+                    asyncio.run(result)
+            except Exception:  # noqa: BLE001 - logger failure must not stop the sink
+                # A logger must not report its own failure through Loguru.
+                traceback.print_exc(file=sys.stderr)
+
+
+async def _await_notifier_result(result: Awaitable[Any]) -> None:
+    await result
 
 
 def install_rpc_log_sink(

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import faulthandler
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,84 @@ from connector.mesh.logs import LogsService, open_log_hub
 
 READY_KIND = "connector.ready"
 READY_VERSION = 1
+MAIN_LOOP_HEARTBEAT_SECONDS = 2.0
+MAIN_LOOP_STALL_SECONDS = 8.0
+
+
+class MainLoopWatchdog:
+    """Dump Python thread stacks when the Connector event loop stops making progress."""
+
+    def __init__(
+        self,
+        *,
+        stall_seconds: float = MAIN_LOOP_STALL_SECONDS,
+        output: Any = None,
+    ) -> None:
+        self._stall_seconds = stall_seconds
+        self._output = output if output is not None else sys.stderr
+        self._condition = threading.Condition()
+        self._last_beat = time.monotonic()
+        self._last_dump_at: float | None = None
+        self._stopped = False
+        self._thread = threading.Thread(
+            target=self._run,
+            name="connector-loop-watchdog",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        with self._condition:
+            self._last_beat = time.monotonic()
+        self._thread.start()
+
+    def beat(self) -> None:
+        with self._condition:
+            self._last_beat = time.monotonic()
+            self._condition.notify_all()
+
+    def stop(self) -> None:
+        with self._condition:
+            self._stopped = True
+            self._condition.notify_all()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=1.0)
+
+    def _run(self) -> None:
+        while True:
+            with self._condition:
+                while not self._stopped:
+                    now = time.monotonic()
+                    silent_for = now - self._last_beat
+                    if silent_for >= self._stall_seconds:
+                        if (
+                            self._last_dump_at is not None
+                            and now - self._last_dump_at < self._stall_seconds
+                        ):
+                            self._condition.wait(
+                                self._last_dump_at + self._stall_seconds - now
+                            )
+                            continue
+                        self._last_dump_at = now
+                        break
+                    self._condition.wait(self._stall_seconds - silent_for)
+                else:
+                    return
+            try:
+                self._output.write(
+                    f"Connector main loop stalled for {silent_for:.1f}s; "
+                    "dumping Python thread stacks\n"
+                )
+                self._output.flush()
+                faulthandler.dump_traceback(file=self._output, all_threads=True)
+                self._output.flush()
+            except (AttributeError, OSError, RuntimeError, ValueError):
+                return
+
+
+async def _watchdog_heartbeat(watchdog: MainLoopWatchdog) -> None:
+    while True:
+        watchdog.beat()
+        await asyncio.sleep(MAIN_LOOP_HEARTBEAT_SECONDS)
 
 
 async def mount_host_services(hub: LocalHub, *services: object) -> None:
@@ -100,30 +180,52 @@ async def serve_host(
     stdout: Any = None,
 ) -> None:
     loop = asyncio.get_running_loop()
-    events = ControlEvents()
-    logs = open_log_hub(runtime_owner.system_home() / ".agents-anywhere" / "logs")
-    controller = ConnectorController(config_path=config_path, notifier=events.notify)
-    log_sink = install_rpc_log_sink(logs.notify, level="DEBUG" if debug else "INFO", remove_default_sink=True)
     hub = LocalHub()
-    set_local_hub(hub)
+    watchdog = MainLoopWatchdog()
+    watchdog.start()
+    heartbeat_task = asyncio.create_task(_watchdog_heartbeat(watchdog))
+    logs = None
+    log_sink = None
+    controller = None
     try:
-        await hub.start()
-        await mount_host_services(
-            hub,
-            ControlService(controller, events, loop),
-            LogsService(logs),
+        events = ControlEvents()
+        logs = open_log_hub(runtime_owner.system_home() / ".agents-anywhere" / "logs")
+        controller = ConnectorController(
+            config_path=config_path,
+            notifier=events.notify,
         )
-        output = stdout if stdout is not None else sys.stdout
-        output.write(json.dumps(ready_message(hub)) + "\n")
-        output.flush()
-        await wait_for_stdin_eof(stdin)
-    finally:
-        set_local_hub(None)
+        log_sink = install_rpc_log_sink(
+            logs.notify,
+            level="DEBUG" if debug else "INFO",
+            remove_default_sink=True,
+        )
+        set_local_hub(hub)
         try:
-            await controller.shutdown()
+            await hub.start()
+            await mount_host_services(
+                hub,
+                ControlService(controller, events, loop),
+                LogsService(logs),
+            )
+            output = stdout if stdout is not None else sys.stdout
+            output.write(json.dumps(ready_message(hub)) + "\n")
+            output.flush()
+            await wait_for_stdin_eof(stdin)
         finally:
+            set_local_hub(None)
             try:
-                await hub.stop()
+                if controller is not None:
+                    await controller.shutdown()
             finally:
-                await log_sink.close()
-                logs.close()
+                try:
+                    await hub.stop()
+                finally:
+                    if log_sink is not None:
+                        await log_sink.close()
+                    if logs is not None:
+                        logs.close()
+    finally:
+        heartbeat_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat_task
+        watchdog.stop()
