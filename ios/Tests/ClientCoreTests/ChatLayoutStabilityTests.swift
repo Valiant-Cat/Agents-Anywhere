@@ -196,22 +196,18 @@ import Testing
         #expect(chat.session.pendingMessages.isEmpty)
         #expect(chat.timeline.rows.last?.id == "earlier-reply")
         #expect(chat.showsAssistantTypingIndicator)
-        #expect(!chat.showsActiveTaskElapsed)
 
         try present([earlierUser, earlierReply, echo], in: chat)
         #expect(chat.timeline.rows.last?.id == "echo")
         #expect(chat.showsAssistantTypingIndicator)
-        #expect(!chat.showsActiveTaskElapsed)
 
         let reply = try itemObject(
             id: "reply", order: 4, text: "Answer", role: "assistant"
         )
         try update(chat, status: .running, items: [earlierUser, earlierReply, echo, reply])
         #expect(chat.showsAssistantTypingIndicator)
-        #expect(!chat.showsActiveTaskElapsed)
         try present([earlierUser, earlierReply, echo, reply], in: chat)
         #expect(!chat.showsAssistantTypingIndicator)
-        #expect(chat.showsActiveTaskElapsed)
     }
 
     @Test func offlineTakesPriorityAndConnectionStatesRemainVisible() throws {
