@@ -192,52 +192,6 @@ import Testing
         }
     }
 
-    @Test func processFoldOwnsTimingForTheCurrentTurn() throws {
-        let chat = makeChat()
-        defer { chat.repository.reset() }
-        var user = try itemObject(
-            id: "user", order: 2, text: "Question", role: "user", sourceType: "userMessage"
-        )
-        user["createdAt"] = "2026-09-05T12:00:00Z"
-        var reasoning = try itemObject(
-            id: "reasoning", order: 3, text: "", role: "assistant", status: "running"
-        )
-        reasoning["type"] = "reasoning"
-        reasoning["createdAt"] = "2026-09-05T12:00:02Z"
-        reasoning["updatedAt"] = "2026-09-05T12:00:04Z"
-        reasoning["completedAt"] = NSNull()
-        reasoning["content"] = ["summaries": [["text": "Thinking"]]]
-
-        let activeItems = [user, reasoning]
-        try update(chat, status: .running, items: activeItems)
-        try present(activeItems, in: chat)
-        let activeGroups = TimelineGrouping.groups(chat.timeline.rows, interactionTargets: [])
-        #expect(activeGroups.last?.kind == .process)
-        #expect(chat.currentProcessGroupID(in: activeGroups) == "reasoning")
-
-        var completedReasoning = reasoning
-        completedReasoning["status"] = "done"
-        completedReasoning["updatedAt"] = "2026-09-05T12:00:05Z"
-        completedReasoning["completedAt"] = "2026-09-05T12:00:05Z"
-        let reply = try itemObject(
-            id: "reply", order: 4, text: "Answer", role: "assistant", status: "running"
-        )
-        let answeredItems = [user, completedReasoning, reply]
-        try update(chat, status: .running, items: answeredItems)
-        try present(answeredItems, in: chat)
-        let answeredGroups = TimelineGrouping.groups(chat.timeline.rows, interactionTargets: [])
-        #expect(answeredGroups.map(\.kind) == [.single, .process, .single])
-        #expect(chat.showsActiveTaskElapsed)
-        #expect(chat.currentProcessGroupID(in: answeredGroups) == "reasoning")
-
-        let textOnlyItems = [user, reply]
-        try update(chat, status: .running, items: textOnlyItems)
-        try present(textOnlyItems, in: chat)
-        let textOnlyGroups = TimelineGrouping.groups(chat.timeline.rows, interactionTargets: [])
-        #expect(chat.showsActiveTaskElapsed)
-        #expect(chat.currentProcessGroupID(in: textOnlyGroups) == nil)
-    }
-
     @Test func sendingBubbleSuppressesTypingUntilServerAcceptsMessage() throws {
         let chat = makeChat()
         defer { chat.repository.reset() }

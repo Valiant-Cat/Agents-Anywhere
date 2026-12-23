@@ -407,7 +407,6 @@ private struct ChatTimelineContent: View, Equatable {
             : model.timeline.rows.filter { !PlanTimeline.isEcho($0, state: planning, documents: plans) }
         let groups = TimelineGrouping.groups(rows, interactionTargets: Set(model.session.notices.notices
             .filter(\.isVisible).compactMap(\.timelineTargetID)))
-        let processGroupID = model.currentProcessGroupID(in: groups)
         let planPlacement = PlanTimeline.placement(plans, groups: groups)
         let latestPlans = PlanTimeline.latestRevisions(plans)
         // Resolve notice targets once per body instead of once per row.
@@ -415,11 +414,11 @@ private struct ChatTimelineContent: View, Equatable {
         let noticesByTarget = Dictionary(grouping: visibleNotices.filter { $0.timelineTargetID != nil }) { $0.timelineTargetID! }
         let actions = TimelineTurnActions.build(groups: groups, suppressLatest: model.isRunning || model.session.hasNewerItems,
             hasPendingUserMessage: !model.session.hasNewerItems && (!model.timeline.pendingMessages.isEmpty || !model.session.pendingMessages.isEmpty))
-        // Prefer a stable single-row anchor. For an all-process page, retain
-        // the existing group's trailing edge.
+        // Prefer a message whose start cannot move into a prefixed tool group.
+        // For an all-tools page, retain the existing group's trailing edge.
         let anchorGroup = historyAnchor.flatMap { anchor in groups.first { $0.rows.contains { $0.id == anchor.anchorRowID } } }
-            ?? groups.first { $0.kind == .single } ?? groups.last
-        let anchorEdge = historyAnchor?.edge ?? (anchorGroup?.kind == .single ? .top : .bottom)
+            ?? groups.first { $0.rows.first?.structure.groupKind == .single } ?? groups.last
+        let anchorEdge = historyAnchor?.edge ?? (anchorGroup?.rows.first?.structure.groupKind == .single ? .top : .bottom)
         // Keep actual row geometry available as Markdown grows and tool groups
         // change height. Hidden tool details own their deferred work separately.
         VStack(alignment: .leading, spacing: 20) {
@@ -477,9 +476,8 @@ private struct ChatTimelineContent: View, Equatable {
             if model.showsAssistantTypingIndicator {
                 AssistantTypingIndicator()
                     .id("assistant.typing")
-            } else if model.showsActiveTaskElapsed, processGroupID == nil,
-                      let startedAt = model.activeTaskStartedAt {
-                AssistantTaskElapsedIndicator(startedAt: startedAt, agentName: model.agentName)
+            } else if model.showsActiveTaskElapsed, let startedAt = model.activeTaskStartedAt {
+                AssistantTaskElapsedIndicator(startedAt: startedAt)
                     .id("assistant.elapsed")
             }
             if model.session.hasNewerItems {

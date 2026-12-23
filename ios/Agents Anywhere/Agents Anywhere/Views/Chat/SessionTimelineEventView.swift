@@ -33,23 +33,19 @@ struct SessionTimelineGroupView: View, Equatable {
     @ViewBuilder private var content: some View {
         if group.kind == .single { rows }
         else {
-            TimelineFold(id: "group:\(group.id)", title: groupTitle,
-                symbol: groupSymbol, status: group.status, disclosures: chat.disclosures,
-                activity: group.activity) {
+            TimelineFold(id: "group:\(group.id)", title: group.title,
+                symbol: group.kind == .reconnect ? "wifi.slash" : agentGroup ? "person.2" : "hammer",
+                status: group.status, disclosures: chat.disclosures) {
                 rows
             }
         }
     }
-    private var groupTitle: String { group.isProcessActivity ? group.processTitle : group.title }
-    private var groupSymbol: String {
-        if group.kind == .reconnect { return "wifi.slash" }
-        return group.isReasoningOnly ? "sparkles" : "hammer"
-    }
+    private var agentGroup: Bool { if case .agents = group.kind { true } else { false } }
     private var rows: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(group.rows) { row in
                 SessionTimelineRow(row: row, chat: chat, onAttachment: onAttachment, cwd: chat.session.metadata?.cwd,
-                    disclosures: chat.disclosures, onFile: onFile, flattenedProcess: group.kind == .process)
+                    disclosures: chat.disclosures, onFile: onFile)
                     .equatable()
                 ForEach(inlineNotices.filter { $0.timelineTargetID == row.id }) { notice in
                     SessionInteractionCard(item: notice, chat: chat)
@@ -64,27 +60,15 @@ struct SessionTimelineEventView: View {
     let cwd: String?
     let disclosures: TimelineDisclosureState
     let onFile: (String) -> Void
-    var flattenedProcess: Bool = false
 
     var body: some View {
         let value = row.entry(cwd: cwd)
         switch value.kind {
         case .reasoning:
-            let title = row.structure.status.isActive ? String(localized: "正在思考") : String(localized: "思考过程")
-            if flattenedProcess {
-                if row.text.isEmpty {
-                    TimelineMarkerRow(title: title, symbol: value.symbol, status: row.value.status)
-                } else {
-                    ChatMarkdownView(text: row.text, isStreaming: row.isRevealing, resolvesFileReferences: true)
-                        .id(row.layoutGeneration).padding(.leading, 24).padding(.vertical, 4)
-                        .foregroundStyle(.secondary)
-                        .environment(\.chatMarkdownFont, .caption2)
-                }
-            } else if row.text.isEmpty {
-                TimelineMarkerRow(title: title, symbol: value.symbol, status: row.value.status, activity: activity)
+            if row.text.isEmpty || TimelineText.inlineSummary(row.text) != nil {
+                TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status)
             } else {
-                TimelineFold(id: row.id, title: title, symbol: value.symbol, status: row.value.status,
-                    disclosures: disclosures, activity: activity) {
+                TimelineFold(id: row.id, title: value.title, symbol: value.symbol, status: row.value.status, disclosures: disclosures) {
                     ChatMarkdownView(text: row.text, isStreaming: row.isRevealing, resolvesFileReferences: true)
                         .id(row.layoutGeneration).padding(.leading, 24).foregroundStyle(.secondary)
                         // Reasoning stays well below the reply text.
@@ -98,21 +82,11 @@ struct SessionTimelineEventView: View {
                 Rectangle().fill(.quaternary).frame(height: 1)
             }.padding(.vertical, 8)
         case .tool:
-            if flattenedProcess {
-                VStack(alignment: .leading, spacing: 6) {
-                    TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status)
-                    if value.hasToolDetails {
-                        TimelineToolDetails(row: row, cwd: cwd, onFile: onFile).padding(.leading, 24)
-                    }
-                }
-            } else if value.hasToolDetails {
-                TimelineFold(id: row.id, title: value.title, symbol: value.symbol, status: row.value.status,
-                    disclosures: disclosures, activity: activity) {
+            if value.hasToolDetails {
+                TimelineFold(id: row.id, title: value.title, symbol: value.symbol, status: row.value.status, disclosures: disclosures) {
                     TimelineToolDetails(row: row, cwd: cwd, onFile: onFile)
                 }
-            } else {
-                TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status, activity: activity)
-            }
+            } else { TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status) }
         case .artifact:
             VStack(alignment: .leading, spacing: 8) {
                 if let path = value.filePath {
@@ -131,31 +105,14 @@ struct SessionTimelineEventView: View {
                     else {Text(String(localized:"目标已完成")).font(.caption).foregroundStyle(.secondary)}
                 } else if goal?["status"]?.stringValue == "failed" {Text(String(localized:"目标未完成")).font(.caption).foregroundStyle(.secondary)}
             } else if let detail = value.detail {
-                if flattenedProcess {
-                    VStack(alignment: .leading, spacing: 6) {
-                        TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status)
-                        TimelineCodePanel(label: String(localized: "Details"), code: detail.formattedJSON)
-                            .clipShape(.rect(cornerRadius: 14)).padding(.leading, 24)
-                    }
-                } else {
-                    TimelineFold(id: row.id, title: value.title, symbol: value.symbol, status: row.value.status, disclosures: disclosures) {
-                        TimelineCodePanel(label: String(localized: "Details"), code: detail.formattedJSON).clipShape(.rect(cornerRadius: 14))
-                    }
+                TimelineFold(id: row.id, title: value.title, symbol: value.symbol, status: row.value.status, disclosures: disclosures) {
+                    TimelineCodePanel(label: String(localized: "Details"), code: detail.formattedJSON).clipShape(.rect(cornerRadius: 14))
                 }
             } else {
                 TimelineMarkerRow(title: value.title, symbol: value.symbol, status: row.value.status,
                     wrapsText: row.value.raw["content"]?["code"]?.stringValue == "model_request_retry")
             }
         }
-    }
-    private var activity: TimelineActivity? {
-        guard row.structure.isReasoning || [.tool, .fileChange].contains(row.structure.type),
-              let startedAt = row.structure.activityStartedAt
-        else { return nil }
-        let active = row.structure.status.isActive
-        return TimelineActivity(startedAt: startedAt,
-            endedAt: active ? nil : row.structure.activityEndedAt,
-            isActive: active)
     }
 }
 
@@ -166,30 +123,13 @@ struct TimelineMarkerRow: View {
     var expanded: Bool?
     var accessory: String?
     var wrapsText: Bool = false
-    var activity: TimelineActivity? = nil
     var body: some View {
         HStack(spacing: 8) {
             if let expanded { AppSymbol(expanded ? "chevron.down" : "chevron.right", size: 10).frame(width: 10) }
-            if activity?.isActive == true && !status.isFailure {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-                    .tint(.secondary)
-                    .frame(width: 18, height: 18)
-                    .accessibilityHidden(true)
-            } else {
-                AppSymbol(symbol, size: 15).frame(width: 18)
-            }
-            HStack(spacing: 6) {
-                Text(title).font(.system(.subheadline, design: .monospaced))
-                    .lineLimit(wrapsText ? nil : 1).truncationMode(.tail)
-                    .modifier(TimelineMarkerShimmer(active: status.isActive && !status.isFailure))
-                if let activity {
-                    TimelineElapsedLabel(activity: activity, leadingSeparator: true)
-                        .layoutPriority(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            AppSymbol(symbol, size: 15).frame(width: 18)
+            Text(title).font(.system(.subheadline, design: .monospaced)).lineLimit(wrapsText ? nil : 1).truncationMode(.tail)
+                .modifier(TimelineMarkerShimmer(active: status.isActive && !status.isFailure))
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let accessory { AppSymbol(accessory, size: 14) }
         }
         .foregroundStyle(status.isFailure ? Color.red : .primary)
@@ -260,17 +200,13 @@ private struct TimelineFold<Content: View>: View {
     let symbol: String
     let status: V2TimelineItemStatus
     let disclosures: TimelineDisclosureState
-    var activity: TimelineActivity? = nil
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { disclosures.toggle(id) }
-            } label: {
-                TimelineMarkerRow(title: title, symbol: symbol, status: status,
-                    expanded: disclosures.isExpanded(id), activity: activity)
-            }
+            } label: { TimelineMarkerRow(title: title, symbol: symbol, status: status, expanded: disclosures.isExpanded(id)) }
             .buttonStyle(.plain).accessibilityValue(disclosures.isExpanded(id) ? String(localized: "已展开") : String(localized: "已折叠"))
             if disclosures.isExpanded(id) { content().transition(.identity) }
         }

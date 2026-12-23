@@ -15,8 +15,8 @@ import Testing
         let groups = TimelineGrouping.groups(rows, interactionTargets: [])
         let actions = TimelineTurnActions.build(groups: groups, suppressLatest: false)
         #expect(actions.count == 1)
-        #expect(actions["first"]?.copyText == "First\n\nSecond")
-        #expect(actions["second"] == nil && actions["last-tool"] == nil)
+        #expect(actions["last-tool"]?.copyText == "First\n\nSecond")
+        #expect(actions["first"] == nil && actions["second"] == nil)
     }
 
     @Test func activeLatestTurnHasNoFooterButPreviousCompletedTurnRetainsOne() throws {

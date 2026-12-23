@@ -9,24 +9,18 @@ struct TimelineRowStructure: Equatable {
     let startsTurn: Bool
     let isFileChange: Bool
     let isReasoning: Bool
-    let isProcessActivity: Bool
     let isStreamingText: Bool
     let groupKind: ChatTimelineGroup.Kind
     let reconnectAttempt: String?
-    let activityStartedAt: Date?
-    let activityEndedAt: Date?
 
     init(_ item: V2TimelineItem) {
         type = item.type; role = item.role; status = item.status
         startsTurn = item.startsVisibleTurn; isFileChange = item.isFileChange
         isReasoning = item.isReasoning; isStreamingText = item.isStreamingText
-        isProcessActivity = item.isReasoning || item.isFileChange
-            || [.tool, .fileChange, .artifact].contains(item.type)
-        activityStartedAt = isProcessActivity ? V2Timestamp.date(item.createdAt) : nil
-        activityEndedAt = isProcessActivity && !item.status.isActive
-            ? V2Timestamp.date(item.completedAt ?? item.updatedAt) : nil
-        if TimelineGrouping.reconnectMessage(item) != nil { groupKind = .reconnect }
-        else if isProcessActivity { groupKind = .process }
+        if item.type == .tool, item.raw["content"]?["kind"] == .string("agent_call"),
+           let parent = TimelineText.first(item.raw["content"]?["parentItemId"]) { groupKind = .agents(parent) }
+        else if TimelineGrouping.reconnectMessage(item) != nil { groupKind = .reconnect }
+        else if item.isReasoning || [.tool, .fileChange, .artifact].contains(item.type) { groupKind = .tools }
         else { groupKind = .single }
         reconnectAttempt = TimelineGrouping.reconnectMessage(item).flatMap { message in
             message.range(of: "\\d+\\s*/\\s*\\d+", options: .regularExpression).map { String(message[$0]) }

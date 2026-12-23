@@ -57,76 +57,30 @@ struct AssistantTypingIndicator: View {
 /// the three-dot waiting animation that precedes the first response content.
 struct AssistantTaskElapsedIndicator: View {
     let startedAt: Date
-    let agentName: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ProgressView()
-                .progressViewStyle(.circular)
-                .controlSize(.small)
-                .tint(.secondary)
-                .frame(width: 18, height: 18)
-                .accessibilityHidden(true)
-            Text("\(agentName) \(String(localized: "正在处理任务"))")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            TimelineElapsedLabel(
-                activity: TimelineActivity(startedAt: startedAt, endedAt: nil, isActive: true),
-                leadingSeparator: true
-            )
-            .layoutPriority(1)
-        }
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("chat.assistant.elapsed")
-    }
-}
-
-struct TimelineElapsedLabel: View {
-    let activity: TimelineActivity
-    var leadingSeparator = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var isVisible = true
 
-    @ViewBuilder var body: some View {
-        if activity.isActive {
-            TimelineView(
-                .animation(
-                    minimumInterval: 1,
-                    paused: !isVisible || scenePhase != .active
-                )
-            ) { context in
-                label(interval: context.date.timeIntervalSince(activity.startedAt))
-            }
-            .onScrollVisibilityChange { isVisible = $0 }
-        } else if let duration = activity.staticDuration {
-            label(interval: duration)
-        }
-    }
-
-    private func label(interval: TimeInterval) -> some View {
-        let clock = TimelineElapsedClock.string(interval)
-        return HStack(spacing: 4) {
-            if leadingSeparator {
-                Text("·").font(.footnote.weight(.medium)).foregroundStyle(.tertiary)
-            }
-            Text("\(String(localized: "用时")) \(clock)")
+    var body: some View {
+        TimelineView(
+            .animation(
+                minimumInterval: 1,
+                paused: !isVisible || scenePhase != .active
+            )
+        ) { context in
+            Text("\(String(localized: "用时")) \(Self.elapsedClock(context.date.timeIntervalSince(startedAt)))")
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
                 .monospacedDigit()
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .accessibilityLabel(String(localized: "执行用时"))
+                .accessibilityValue(Self.elapsedClock(context.date.timeIntervalSince(startedAt)))
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "执行用时"))
-        .accessibilityValue(clock)
+        .onScrollVisibilityChange { isVisible = $0 }
+        .accessibilityIdentifier("chat.assistant.elapsed")
     }
-}
 
-enum TimelineElapsedClock {
-    static func string(_ interval: TimeInterval) -> String {
+    private static func elapsedClock(_ interval: TimeInterval) -> String {
         let total = max(0, Int(interval))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
