@@ -474,7 +474,7 @@ private struct ChatTimelineContent: View, Equatable {
                     .id(pending.id)
             }
             if model.showsAssistantTypingIndicator {
-                AssistantTypingIndicator(startedAt: model.activeTaskStartedAt)
+                AssistantTypingIndicator()
                     .id("assistant.typing")
             }
             if model.session.hasNewerItems {
