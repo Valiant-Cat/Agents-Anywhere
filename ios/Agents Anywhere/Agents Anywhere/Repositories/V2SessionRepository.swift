@@ -464,16 +464,16 @@ final class V2SessionRepository {
 
     func applyMetadata(_ sessions: [V2SessionMeta]) {
         for session in sessions {
-            guard let entry = entries[session.id] else { continue }
-            let previous = entry.projection?.data.session
+            guard let entry = entries[session.id], let previous = entry.projection?.data.session else { continue }
             // Dashboard pushes repeat every session on each tick; unchanged
             // metadata must not re-project and re-persist every open session.
-            let changed = entry.projection?.applyMeta(session) ?? false
-            let invalidates = session.connectorStatus != .online || previous?.effectiveRuntimeId != session.effectiveRuntimeId
+            // Only accepted metadata can change the runtime binding or presence.
+            guard entry.projection?.applyMeta(session) == true else { continue }
+            let invalidates = session.connectorStatus != .online || previous.effectiveRuntimeId != session.effectiveRuntimeId
             if invalidates { invalidateCatalogs(entry) }
-            if changed || invalidates { emit(entry) }
+            emit(entry)
             if session.connectorStatus == .online,
-               previous?.connectorStatus != .online || previous?.effectiveRuntimeId != session.effectiveRuntimeId {
+               previous.connectorStatus != .online || previous.effectiveRuntimeId != session.effectiveRuntimeId {
                 // A dashboard projection can arrive before the session socket frame.
                 // Restart observed sessions so their runtime facts match the new binding.
                 stop(entry)

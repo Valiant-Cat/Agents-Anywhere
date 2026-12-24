@@ -132,6 +132,60 @@ import Testing
         #expect(realtime.recoveries == ["seq:10", "seq:10"])
     }
 
+    @Test func dashboardMetadataDoesNotRestartTheSocketWhileTheFirstSnapshotIsLoading() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI(), snapshotGate = TestGate()
+        http.respond = { call in
+            if call.path.hasSuffix("/snapshot") { await snapshotGate.wait() }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http, realtime: realtime)
+        let session = repo.session(id: "session")
+        let observations = repo.observe(sessionId: "session")
+        let running = Task { for await _ in observations {} }
+        defer { snapshotGate.release(); running.cancel(); repo.reset() }
+
+        try await eventually { http.count("snapshot") == 1 && session.connection == .connected }
+        let meta = try snapshot().session
+        #expect(meta.connectorStatus == .online)
+        for _ in 0..<3 {
+            repo.applyMetadata([meta])
+            #expect(session.connection == .connected)
+        }
+        snapshotGate.release()
+        try await eventually { session.runtime.isFresh }
+        #expect(realtime.tickets == 1)
+        #expect(realtime.recoveries.count == 1)
+    }
+
+    @Test func onlyAcceptedDashboardPresenceChangesRestartTheSocket() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        let repo = repository(transport: http, realtime: realtime)
+        let session = repo.session(id: "session")
+        let observations = repo.observe(sessionId: "session")
+        let running = Task { for await _ in observations {} }
+        defer { running.cancel(); repo.reset() }
+        try await eventually { session.runtime.isFresh && session.connection == .connected }
+
+        let raw = try fixtureObject("snapshot")
+        var meta = try #require(raw["session"] as? [String: Any])
+        let sequence = try #require(meta["updatedSeq"] as? Int)
+        meta["connectorStatus"] = "offline"
+        meta["updatedSeq"] = sequence + 1
+        repo.applyMetadata([try decode(meta)])
+        #expect(session.metadata?.connectorStatus == .offline)
+
+        meta["connectorStatus"] = "online"
+        meta["updatedSeq"] = sequence
+        repo.applyMetadata([try decode(meta)])
+        #expect(session.metadata?.connectorStatus == .offline)
+        #expect(session.connection == .connected)
+        #expect(realtime.tickets == 1)
+
+        meta["updatedSeq"] = sequence + 2
+        repo.applyMetadata([try decode(meta)])
+        try await eventually { realtime.tickets == 2 && session.runtime.isFresh }
+    }
+
     @Test func openingWithoutCacheKeepsTheSkeletonUntilTheSnapshotArrives() async throws {
         let http = TestHTTPTransport(), gate = TestGate()
         http.respond = { call in
