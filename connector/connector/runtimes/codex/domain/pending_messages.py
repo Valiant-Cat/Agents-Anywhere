@@ -21,6 +21,7 @@ class PendingClientMessage:
     attachments: tuple[Mapping[str, object], ...] = ()
     steering: bool = False
     turn_id: str | None = None
+    require_identity: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,7 @@ class PendingClientMessageRegistry:
         attachments: tuple[RuntimeAttachment, ...] = (),
         steering: bool = False,
         turn_id: str | None = None,
+        require_identity: bool = False,
     ) -> None:
         if client_message_id is None or not client_message_id:
             return
@@ -83,6 +85,7 @@ class PendingClientMessageRegistry:
                 attachments=tuple(attachment_to_mapping(item) for item in attachments),
                 steering=steering,
                 turn_id=turn_id,
+                require_identity=require_identity,
             )
         )
 
@@ -182,6 +185,10 @@ class PendingClientMessageRegistry:
         for index in range(len(self._pending) - 1, -1, -1):
             pending = self._pending[index]
             if pending.external_session_id != external_session_id:
+                continue
+            if pending.require_identity and (
+                client_message_id is not None or not turn_id or pending.turn_id != turn_id
+            ):
                 continue
             if pending.turn_id and turn_id and pending.turn_id != turn_id:
                 continue

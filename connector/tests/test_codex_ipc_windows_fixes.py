@@ -94,11 +94,17 @@ class TimeoutClient:
     async def request(self, method, params, **_kwargs):
         self.requests.append(method)
         if self.turn_appears:
+            history = _history(("turn:old", "old"), ("turn:new", "new"))
+            new_turn = history["turnHistory"]["history"]["entitiesByKey"]["turn:new"]
+            new_turn["status"] = "inProgress"
+            new_turn["params"] = {
+                "clientUserMessageId": params["turnStart"]["request"]["clientUserMessageId"],
+            }
             self.follower.thread = FollowedThread(
                 THREAD,
                 "following",
                 owner_client_id="app",
-                state=_history(("turn:old", "old"), ("turn:new", "new")),
+                state=history,
             )
         return IpcResponse(
             request_id="r1", result_type="error", error="thread-follower-start-turn-timeout"
@@ -132,7 +138,7 @@ def _controller(*, turn_appears: bool):
     return controller, client, follower, states
 
 
-def test_start_turn_timeout_is_confirmed_by_the_new_turn_in_owner_state() -> None:
+def test_start_turn_timeout_is_confirmed_by_the_matching_turn_in_owner_state() -> None:
     async def scenario() -> None:
         controller, client, follower, states = _controller(turn_appears=True)
         result = await controller.start_turn("sess_1", follower.thread, "hi")
@@ -155,7 +161,7 @@ def test_start_turn_timeout_without_new_turn_is_unknown_not_an_error(monkeypatch
         # Never resent, and the session is not flagged as failed.
         assert client.requests == ["thread-follower-start-turn"]
         state = states.get("sess_1")
-        assert state is not None and state.status != "error"
+        assert state is None
 
     asyncio.run(scenario())
 

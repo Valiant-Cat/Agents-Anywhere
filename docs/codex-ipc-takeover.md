@@ -160,7 +160,7 @@ thread-follower-clear-queued-messages 1    thread-queued-followups-changed 2
 
 每个会话（`conversationId` = app-server threadId，配 `hostId`，本机为 `"local"`，远端 SSH/WSL/remote-control 环境有各自 id）在任意时刻只有**一个 owner**：把该线程加载进自己 app-server 的那个窗口/进程。其他窗口都是 follower。
 
-1. **找 owner**：请求 `thread-owner-discovery {hostId, conversationId}`。owner 的 discovery handler 只在 `hostId` 匹配且自己确实持有该线程时答 `canHandle: true`；响应 `handledByClientId` 即 owner 的 clientId，`result: {supportsUntrustedAppInput: true}`。返回 `no-client-found` 表示没人持有，调用方应**自己 `thread/resume` 成为 owner**（桌面叫 `resumeConversationForUnavailableOwner`）。
+1. **找 owner**：请求 `thread-owner-discovery {hostId, conversationId}`。owner 的 discovery handler 只在 `hostId` 匹配且自己确实持有该线程时答 `canHandle: true`；响应 `handledByClientId` 即 owner 的 clientId，`result: {supportsUntrustedAppInput: true}`。返回 `no-client-found` 只说明未找到可达的 IPC owner；只有确认写锁已释放，Connector 才能 `thread/resume`。
 2. **开始跟随**：广播 `thread-stream-following-changed {conversationId, hostId, following: true}`。owner 把发送者加入 follower 集合，然后向该 follower 定向广播（`targetClientIds`）一条 `thread-stream-state-changed`：
 
    ```json
@@ -435,6 +435,9 @@ Windows 适配：
 
 ### 接管失联与回合状态恢复
 
+- Anywhere 接管授权与 Codex 原生写锁相互独立。已绑定会话的普通 `queue: auto` 消息先由 Server 保存；桌面持有写锁时，由 IPC owner 在原会话里执行，确认锁释放后才允许 Connector 在原会话续接。桌面暂不可达不会创建替代会话。
+- 锁仍在时，写入路由给慢速发现留出时间；发现 owner 但缺少首份状态时，限时向该 owner 再请求一次快照，不切换到本地写入。只有明确未交付的路由拒绝可由 Server 重新派发。
+- IPC 回执超时后，只有原生回合状态包含本次请求的 `clientUserMessageId` 才能确认已送达；桌面恰好开始的其他回合不能作为确认。
 - IPC 明确返回 `no-client-found` 时，清理该 owner 的旧路由并最多重新选路一次；保留原消息 ID，超时及交付结果未知的请求不自动重发。
 - IPC 断开只代表路由不可用，不代表原生任务已经结束。保留活动回合及其待处理交互，直到原生终止记录或重新连接后的状态确认结果。
 - 状态读取不 resume 原生线程。SQLite 活动投影不可用时，只读取经过会话身份与文件签名校验的 rollout 尾部终止记录。

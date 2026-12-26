@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
 from test_backend_mvp import (
     FakeLocalRpc,
     create_connector_and_session,
@@ -12,7 +13,7 @@ from test_backend_mvp import (
 )
 
 from agent_server.core.message_queue import MESSAGE_QUEUE_MAX_ITEMS
-from agent_server.infra.connector_rpc import ConnectorRpcError
+from agent_server.infra.connector_rpc import ConnectorOfflineError, ConnectorRpcError
 
 
 def _running(session_id: str, status: str = "running") -> dict[str, Any]:
@@ -132,14 +133,104 @@ def test_idle_session_with_waiting_messages_queues_behind_them(tmp_path):
     assert _sent(fake_rpc) == [] or _sent(fake_rpc)[0]["content"] == "first"
 
 
-def test_idle_session_with_empty_queue_sends_directly(tmp_path):
+def test_idle_codex_persists_before_any_write(tmp_path):
     client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
 
-    response = _send(client, session_id, headers, "hello")
+    response = _send(client, session_id, headers, "hello", client_message_id="cm-now")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["delivery"] == "queued"
+    assert _sent(fake_rpc) == []
+    assert _queue(client, session_id, headers)["items"][0]["clientMessageId"] == "cm-now"
+
+    _drain(client, session_id)
+    assert [params["clientMessageId"] for params in _sent(fake_rpc)] == ["cm-now"]
+    assert _queue(client, session_id, headers)["items"] == []
+
+
+@pytest.mark.parametrize("mode", [None, "never", "interrupt"])
+def test_idle_codex_explicit_direct_modes_send_directly(tmp_path, mode):
+    client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
+    response = _send(client, session_id, headers, "hello", queue=mode)
 
     assert response.status_code == 200, response.text
     assert (response.json()["result"] or {}).get("delivery") != "queued"
     assert [params["content"] for params in _sent(fake_rpc)] == ["hello"]
+
+
+@pytest.mark.parametrize("code", [
+    "codex_ipc_no_client_found", "codex_ipc_owner_unreachable", "codex_ipc_unavailable",
+])
+def test_definite_pre_send_refusal_waits_then_retries_same_message(tmp_path, code):
+    client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
+    original = fake_rpc.request
+    send_ids = []
+
+    async def request(connector_id, method, params, *, timeout=30):
+        if method == "session.send_message":
+            send_ids.append(params["clientMessageId"])
+            if len(send_ids) == 1:
+                return {"ok": False, "code": code, "executionState": "rejected"}
+        return await original(connector_id, method, params, timeout=timeout)
+
+    fake_rpc.request = request
+    _send(client, session_id, headers, "first", client_message_id="mobile-id").raise_for_status()
+    _send(client, session_id, headers, "second").raise_for_status()
+    _drain(client, session_id)
+    assert [item["status"] for item in _queue(client, session_id, headers)["items"]] == ["queued", "queued"]
+    assert asyncio.run(client.app.state.store.get_active_run(session_id)) is None
+    _drain(client, session_id)
+    assert send_ids == ["mobile-id", "mobile-id"]
+    assert [params["content"] for params in _sent(fake_rpc)] == ["first"]
+    assert [item["content"] for item in _queue(client, session_id, headers)["items"]] == ["second"]
+
+
+@pytest.mark.parametrize("response, code", [
+    ({"code": "codex_ipc_unavailable"}, "codex_ipc_unavailable"),
+    ({"code": "codex_ipc_start_turn_outcome_unknown", "executionState": "unknown"}, "codex_ipc_start_turn_outcome_unknown"),
+    (TimeoutError(), "message_outcome_unknown"),
+    (ConnectorOfflineError("connector is offline"), "queue_dispatch_unknown"),
+])
+def test_unconfirmed_write_never_auto_replays(tmp_path, response, code):
+    client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
+    original = fake_rpc.request
+    send_ids = []
+
+    async def request(connector_id, method, params, *, timeout=30):
+        if method == "session.send_message":
+            send_ids.append(params["clientMessageId"])
+            if isinstance(response, Exception):
+                raise response
+            return {"ok": False, **response}
+        return await original(connector_id, method, params, timeout=timeout)
+
+    fake_rpc.request = request
+    _send(client, session_id, headers, "first", client_message_id="mobile-id").raise_for_status()
+    _send(client, session_id, headers, "second").raise_for_status()
+    _drain(client, session_id)
+    _drain(client, session_id)
+    items = _queue(client, session_id, headers)["items"]
+    assert [item["status"] for item in items] == ["failed", "queued"]
+    assert items[0]["error"]["code"] == code
+    assert send_ids == ["mobile-id"]
+
+
+def test_already_queued_message_waits_while_connector_is_offline(tmp_path):
+    client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
+    _send(client, session_id, headers, "hello", client_message_id="mobile-id").raise_for_status()
+    online = False
+
+    async def is_online(_connector_id):
+        return online
+
+    fake_rpc.is_online = is_online
+    _drain(client, session_id)
+    assert _sent(fake_rpc) == []
+    assert _queue(client, session_id, headers)["items"][0]["status"] == "queued"
+    online = True
+    _drain(client, session_id)
+    assert [params["clientMessageId"] for params in _sent(fake_rpc)] == ["mobile-id"]
+    assert not _queue(client, session_id, headers)["items"]
 
 
 def test_same_client_message_id_is_queued_once(tmp_path):
@@ -302,12 +393,21 @@ def test_queue_capability_and_snapshot(tmp_path):
     assert queue_capability["supported"] is True
     assert queue_capability["available"] is True
     assert queue_capability["allowed"] is True
+    assert queue_capability["metadata"]["persistBeforeDispatch"] is True
     # The runtime cannot start a turn while one runs; the queue still can.
     assert capabilities["session.send_message"]["available"] is False
 
 
 def test_read_only_session_cannot_queue(tmp_path):
-    client, _, session_id, headers = _setup(tmp_path)
+    client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
+    original = fake_rpc.request
+
+    async def request(connector_id, method, params, *, timeout=30):
+        if method == "session.command.execute" and params.get("command") == "release-codex-thread":
+            return {"ok": True, "result": {"released": True}}
+        return await original(connector_id, method, params, timeout=timeout)
+
+    fake_rpc.request = request
     client.delete(f"/sessions/{session_id}/takeover", headers=headers).raise_for_status()
 
     response = _send(client, session_id, headers, "nope")

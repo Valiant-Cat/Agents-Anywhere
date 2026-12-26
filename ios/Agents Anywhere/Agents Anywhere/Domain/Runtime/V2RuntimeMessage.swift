@@ -4,8 +4,8 @@ nonisolated struct V2RuntimeMessageSendRequest: Encodable, Hashable {
     let content: String
     let attachments: [V2AttachmentSendReference]
     let clientMessageId: String?
-    /// `auto` or `interrupt`. Sent only while the session is busy and offers
-    /// `session.queue`; without it a busy session still answers 409.
+    /// `auto` or `interrupt` when `session.queue` is usable. Some sessions
+    /// advertise durable admission even when idle.
     var queue: String? = nil
 }
 

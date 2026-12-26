@@ -859,7 +859,7 @@ private fun SessionDetailVisit(
         }
     }
 
-    fun sendText(text: String, delivery: MessageDelivery = MessageDelivery.Send) {
+    fun sendText(text: String, requestedDelivery: MessageDelivery = MessageDelivery.Send) {
         val pending = preparedSession
         if (pending != null) {
             if (preparedSessionCreating) return
@@ -946,6 +946,11 @@ private fun SessionDetailVisit(
         val id = sessionId ?: return
         val runtimeId = state.session?.runtimeId ?: state.runtime.runtimeId
         val runtimeType = state.session?.runtimeType ?: state.runtime.runtimeType
+        val queueCapability = state.capabilities.find(SESSION_QUEUE_CAPABILITY, runtimeId, runtimeType)
+        val delivery = if (
+            requestedDelivery == MessageDelivery.Send && !text.trimStart().startsWith("/") &&
+            queueCapability?.usable == true && queueCapability.metadata["persistBeforeDispatch"] == true
+        ) MessageDelivery.Queue else requestedDelivery
         val requiredCapability = when (delivery) {
             MessageDelivery.Send -> SESSION_SEND_MESSAGE_CAPABILITY
             MessageDelivery.Queue, MessageDelivery.Interrupt -> SESSION_QUEUE_CAPABILITY

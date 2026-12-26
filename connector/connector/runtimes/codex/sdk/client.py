@@ -74,6 +74,7 @@ from connector.runtimes.codex.sdk.runtime_client import (
     CodexThreadTurnsPage,
     CodexThreadTurnsResult,
     CodexTurnResult,
+    CodexWriterConflict,
     NotificationHandler,
 )
 from connector.runtimes.codex.sdk.server_requests import (
@@ -847,7 +848,7 @@ class CodexSdkClient:
                 resumed = await thread_resume(request.thread_id, params)
         except JsonRpcError as exc:
             if exc.code == -32600 and "already has an active writer" in exc.message:
-                raise RuntimeConflictError(
+                raise CodexWriterConflict(
                     "该 Codex 会话正由其他进程持有写入权限，AA 尚未接管。"
                     "请先在原 Codex 客户端释放该会话；若仍被占用，退出对应客户端后重试。"
                     "本次消息尚未发送。"

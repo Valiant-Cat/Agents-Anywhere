@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from connector.logging import logger
-from connector.runtime_protocol import RuntimeConfig
+from connector.runtime_protocol import RuntimeConfig, RuntimeOperationResult
 from connector.runtime_protocol.host import RuntimeHostClient
 from connector.runtimes.codex.ipc import (
     CodexIpcOwnerService,
@@ -100,6 +101,7 @@ class _LateSnapshotFollower(_Follower):
         super().__init__(statuses)
         self.snapshot = snapshot
         self.state_waits: list[float] = []
+        self.resync_calls: list[str] = []
 
     async def follow(self, thread_id: str, *, discovery_timeout_ms: int | None = None) -> FollowedThread:
         thread = await super().follow(thread_id, discovery_timeout_ms=discovery_timeout_ms)
@@ -112,6 +114,9 @@ class _LateSnapshotFollower(_Follower):
             return None
         self.thread = replace(self.thread, state={"cwd": "/w", "currentPermissions": {}})
         return self.thread
+
+    async def resync(self, thread_id: str) -> None:
+        self.resync_calls.append(thread_id)
 
 
 class _Service:
@@ -188,7 +193,7 @@ def test_start_turn_hands_locked_ownerless_thread_to_desktop(monkeypatch: pytest
         result = await runtime.start_turn("sess_1", THREAD, "hi")
         assert result.ok and result.result["transport"] == "ipc"
         assert desktop.opened == [f"codex://threads/{THREAD}"]
-        assert follower.follow_calls == [3000, 5000]
+        assert follower.follow_calls == [3000, 3000]
         assert client.calls == ["thread-follower-start-turn"]
 
     asyncio.run(run())
@@ -235,12 +240,13 @@ def test_handoff_falls_back_to_sdk_when_owner_never_appears(monkeypatch: pytest.
     desktop.install(monkeypatch)
 
     async def run() -> None:
-        follower = _Follower(["unreachable", "unreachable"])
-        runtime = _runtime(follower, _Client())
+        follower = _Follower(["unreachable"] * 10)
+        runtime = _runtime(follower, _Client(), ipc_handoff_timeout_ms=150)
         with pytest.raises(Exception):  # noqa: B017
             await runtime.start_turn("sess_1", THREAD, "hi")
         assert len(desktop.opened) == 1
-        assert follower.follow_calls == [3000, 5000]
+        assert follower.follow_calls[0] == 3000
+        assert len(follower.follow_calls) >= 2
 
     asyncio.run(run())
 
@@ -296,9 +302,60 @@ def test_safe_write_route_hands_locked_ownerless_thread_to_desktop(monkeypatch: 
         result = await runtime.start_turn("sess_1", THREAD, "hi")
         assert result.ok and result.result["transport"] == "ipc"
         assert desktop.opened == [f"codex://threads/{THREAD}"]
-        assert follower.follow_calls == [3000, 5000]
+        assert follower.follow_calls == [3000, 3000]
         # The app answers discovery before its first snapshot arrives.
         assert len(follower.state_waits) == 1 and 0 < follower.state_waits[0] <= 5
+        assert client.calls == ["thread-follower-start-turn"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("release_at", [1, 2])
+def test_safe_write_route_rechecks_lock_during_discovery_and_handoff(
+    monkeypatch: pytest.MonkeyPatch, release_at: int
+) -> None:
+    desktop = _Desktop()
+    desktop.install(monkeypatch)
+
+    async def run() -> None:
+        follower = _Follower(["no_owner", "unreachable"])
+        client = _Client()
+        runtime = _runtime(follower, client, safe_ipc_write_routing=True)
+        service = runtime.ipc_service
+        assert isinstance(service, _Service)
+        follow = follower.follow
+
+        async def release_lock(*args, **kwargs):
+            thread = await follow(*args, **kwargs)
+            if len(follower.follow_calls) == release_at:
+                service.held = False
+            return thread
+
+        monkeypatch.setattr(follower, "follow", release_lock)
+        send = AsyncMock(return_value=RuntimeOperationResult(ok=True, result={}))
+        monkeypatch.setattr(type(runtime._turns), "start_turn", send)
+        result = await runtime.start_turn("sess_1", THREAD, "hi")
+        assert result.ok
+        send.assert_awaited_once()
+        assert client.calls == []
+        assert len(desktop.opened) == release_at - 1
+
+    asyncio.run(run())
+
+
+def test_safe_write_route_retries_timed_out_handoff_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop = _Desktop()
+    desktop.install(monkeypatch)
+
+    async def run() -> None:
+        follower = _Follower(["no_owner", "unreachable", "following"])
+        client = _Client()
+        runtime = _runtime(follower, client, safe_ipc_write_routing=True)
+        result = await runtime.start_turn("sess_1", THREAD, "hi")
+        assert result.ok
+        assert desktop.opened == [f"codex://threads/{THREAD}"]
+        assert len(follower.follow_calls) == 3
+        assert follower.follow_calls[1:] == [3000, 3000]
         assert client.calls == ["thread-follower-start-turn"]
 
     asyncio.run(run())
@@ -309,13 +366,15 @@ def test_safe_write_route_blocks_when_desktop_never_takes_over(monkeypatch: pyte
     desktop.install(monkeypatch)
 
     async def run() -> None:
-        follower = _Follower(["unreachable", "unreachable"])
-        runtime = _runtime(follower, _Client(), safe_ipc_write_routing=True)
+        follower = _Follower(["unreachable"] * 10)
+        client = _Client()
+        runtime = _runtime(follower, client, safe_ipc_write_routing=True, ipc_handoff_timeout_ms=150)
         # Without an SDK client a local resume would raise: the write is refused instead.
         result = await runtime.start_turn("sess_1", THREAD, "hi")
         assert not result.ok and result.code == "codex_ipc_owner_unreachable"
         assert desktop.opened == [f"codex://threads/{THREAD}"]
-        assert follower.follow_calls == [3000, 5000]
+        assert len(follower.follow_calls) >= 3
+        assert client.calls == []
 
     asyncio.run(run())
 
@@ -339,6 +398,36 @@ def test_safe_write_route_blocks_without_handoff(
     asyncio.run(run())
 
 
+def test_slow_desktop_owner_recovers_missing_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop = _Desktop()
+    desktop.install(monkeypatch)
+
+    async def run() -> None:
+        class SlowOwner(_LateSnapshotFollower):
+            async def follow(self, thread_id, *, discovery_timeout_ms=None):
+                if self.follow_calls:
+                    # A 1 s per-attempt cap makes every discovery miss this owner.
+                    assert discovery_timeout_ms is not None and discovery_timeout_ms > 1200
+                    await asyncio.sleep(1.2)
+                return await super().follow(thread_id, discovery_timeout_ms=discovery_timeout_ms)
+
+            async def resync(self, thread_id):
+                await super().resync(thread_id)
+                self.snapshot = True
+
+        follower = SlowOwner(["unreachable", "following"], snapshot=False)
+        client = _Client()
+        runtime = _runtime(follower, client, safe_ipc_write_routing=True)
+        result = await runtime.start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+        assert result.ok and result.result["transport"] == "ipc"
+        assert desktop.opened == [f"codex://threads/{THREAD}"]
+        assert follower.resync_calls == [THREAD]
+        assert len(follower.state_waits) == 2
+        assert client.calls == ["thread-follower-start-turn"]
+
+    asyncio.run(run())
+
+
 def test_safe_write_route_never_hands_off_a_thread_with_a_reachable_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -351,6 +440,7 @@ def test_safe_write_route_never_hands_off_a_thread_with_a_reachable_owner(
         result = await runtime.start_turn("sess_1", THREAD, "hi")
         assert not result.ok and result.code == "codex_ipc_owner_unreachable"
         assert desktop.opened == [] and follower.follow_calls == [3000]
+        assert follower.resync_calls == [THREAD]
 
     asyncio.run(run())
 
@@ -395,7 +485,7 @@ def test_open_in_codex_app_command_opens_deeplink_and_follows(monkeypatch: pytes
             "executionState": "completed",
         }
         assert desktop.opened == [f"codex://threads/{THREAD}"]
-        assert follower.follow_calls == [5000]
+        assert follower.follow_calls == [3000]
 
         # aliases resolve, arguments are rejected
         alias = await runtime.execute_command("sess_1", "codex-app", THREAD)

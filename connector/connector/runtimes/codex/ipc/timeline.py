@@ -62,6 +62,8 @@ def thread_snapshot_from_conversation_state(state: Mapping[str, Any]) -> dict[st
     for key, entity in turn_entities_in_order(state):
         turn_id = turn_id_of(key, entity)
         raw_items = entity.get("items")
+        params = entity.get("params")
+        client_message_id = params.get("clientUserMessageId") if isinstance(params, Mapping) else None
         items: list[dict[str, Any]] = []
         if isinstance(raw_items, list):
             for raw in raw_items:
@@ -69,6 +71,10 @@ def thread_snapshot_from_conversation_state(state: Mapping[str, Any]) -> dict[st
                     continue
                 item = dict(raw)
                 item.setdefault("turnId", turn_id)
+                if item.get("type") == "userMessage" and isinstance(client_message_id, str) and client_message_id:
+                    if not item.get("clientId"):
+                        item["clientId"] = client_message_id
+                    client_message_id = None
                 items.append(item)
         turns.append(
             {

@@ -12,7 +12,6 @@ import pytest
 
 from connector.runtime_protocol import (
     RuntimeConfig,
-    RuntimeConflictError,
     RuntimeOperationResult,
 )
 from connector.runtime_protocol.host import RuntimeHostClient
@@ -27,6 +26,7 @@ from connector.runtimes.codex.ipc import (
     IpcRouter,
 )
 from connector.runtimes.codex.runtime import CodexRuntime
+from connector.runtimes.codex.sdk.runtime_client import CodexWriterConflict
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Codex IPC uses Unix sockets"
@@ -243,7 +243,10 @@ def test_runtime_probes_owner_before_sdk_path_when_thread_is_held() -> None:
     asyncio.run(run())
 
 
-def test_runtime_recovers_when_writer_lock_appears_after_preflight() -> None:
+@pytest.mark.parametrize("release_at", ["discovery", "handoff", "handoff_after_discovery_error"])
+def test_runtime_recovers_when_writer_lock_appears_after_preflight(
+    monkeypatch: pytest.MonkeyPatch, release_at: str
+) -> None:
     async def run() -> None:
         class _NoOwnerFollower:
             def __init__(self) -> None:
@@ -256,6 +259,8 @@ def test_runtime_recovers_when_writer_lock_appears_after_preflight() -> None:
                 discovery_timeout_ms: int | None = None,
             ) -> FollowedThread:
                 self.follow_calls.append((thread_id, discovery_timeout_ms))
+                if release_at == "handoff_after_discovery_error":
+                    raise TimeoutError("owner discovery timed out")
                 return FollowedThread(
                     thread_id=thread_id,
                     status="no_owner",
@@ -281,7 +286,7 @@ def test_runtime_recovers_when_writer_lock_appears_after_preflight() -> None:
             async def start_turn(self, **kwargs):
                 self.calls.append(kwargs["content"])
                 if len(self.calls) == 1:
-                    raise RuntimeConflictError(
+                    raise CodexWriterConflict(
                         "thread thread_1 already has an active writer"
                     )
                 return RuntimeOperationResult(
@@ -291,6 +296,17 @@ def test_runtime_recovers_when_writer_lock_appears_after_preflight() -> None:
 
         turns = _Turns()
         runtime._turns = turns  # type: ignore[assignment]
+        service = runtime.ipc_service
+        assert isinstance(service, _Service)
+
+        async def handoff(thread_id: str) -> None:
+            assert thread_id == THREAD
+            service.held = False
+
+        if release_at != "discovery":
+            service.held = True
+            monkeypatch.setattr(runtime, "_ipc_handoff_locked_thread", handoff)
+            monkeypatch.setattr(service, "thread_is_held", lambda _: service.held and bool(turns.calls))
         result = await runtime.start_turn("sess_1", THREAD, "send once")
 
         assert result.ok

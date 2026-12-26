@@ -805,7 +805,11 @@ function SessionDetailVisit({
     if (uploadedAttachments.length !== attachments.length) return false
     const clientMessageId = createClientId("msg")
     const messageText = content.trim() || tNew("attachmentOnlyPrompt")
-    if (delivery === "queue" || delivery === "interrupt") {
+    const queueMetadata = findCapability(effectiveCapabilities, CAPABILITY.queue, sessionRuntimeScope)?.metadata
+    const persistBeforeDispatch = delivery === "send" && queueUsable && !messageText.startsWith("/") &&
+      queueMetadata && typeof queueMetadata === "object" && "persistBeforeDispatch" in queueMetadata &&
+      queueMetadata.persistBeforeDispatch === true
+    if (delivery === "queue" || delivery === "interrupt" || persistBeforeDispatch) {
       // The server keeps the message until the session can take it; the
       // queue panel shows it, and the timeline gets it once it is sent.
       setSending(true)

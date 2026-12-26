@@ -33,6 +33,7 @@ from connector.runtimes.codex.sdk.runtime_client import (
     CodexStartTurnRequest,
     CodexSteerTurnRequest,
     CodexTurnInputAttachment,
+    CodexWriterConflict,
 )
 from connector.runtimes.codex.sessions.inventory import (
     reconcile_codex_thread_availability,
@@ -116,7 +117,8 @@ class CodexTurnActions:
                 message=str(exc),
                 result={"externalSessionId": external_session_id},
             )
-        await self._set_session_state(
+        previous = self.session_states.get(session_id)
+        requested = await self._set_session_state(
             session_id=session_id,
             external_session_id=external_session_id,
             status="waiting",
@@ -152,6 +154,17 @@ class CodexTurnActions:
                     attachments=codex_attachments,
                 )
             )
+        except CodexWriterConflict:
+            self.pending_messages.pending_message_by_client_id(external_session_id, client_message_id)
+            if self.session_states.get(session_id) is requested:
+                await self._set_session_state(
+                    session_id=session_id,
+                    external_session_id=external_session_id,
+                    status=previous.status if previous is not None else "idle",
+                    error=previous.error if previous is not None else None,
+                    metadata={"source": "codex.turn/start.writer-conflict"},
+                )
+            raise
         except Exception as exc:
             source_observation = await self._source_observation_from_error(
                 session_id=session_id,
@@ -434,8 +447,8 @@ class CodexTurnActions:
         selections: Mapping[str, str | None] | None = None,
         error: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
-    ) -> None:
-        await self.session_states.update(
+    ) -> SessionState:
+        return await self.session_states.update(
             session_id=session_id,
             external_session_id=external_session_id,
             status=status,  # type: ignore[arg-type]

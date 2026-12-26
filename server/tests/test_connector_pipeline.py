@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "connector"))
 from connector.runtime_protocol import (
     MarkdownMessageContent,
     MessageTimelineItem,
+    RuntimeConfig,
     TimelineSource,
 )
+from connector.runtime_protocol.host import RuntimeHostClient
+from connector.runtimes.codex.ipc import CodexIpcClient, CodexIpcService, IpcRouter
+from connector.runtimes.codex.runtime import CodexRuntime
 from connector.server.notification_coalescer import (
     TimelineItemNotificationCoalescer,
 )
@@ -30,6 +35,110 @@ from connector.server.runtime_host import ConnectorRuntimeHost
 from connector.server.runtime_rpc_payloads import (
     server_payload_without_turn_data,
 )
+from connector.server.runtime_turn_rpc import dispatch_session_send_message
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses Unix IPC and a POSIX writer lock")
+def test_persisted_message_reaches_the_original_codex_desktop_writer(tmp_path):
+    import fcntl
+
+    from test_session_message_queue import _queue, _send, _setup
+
+    client, rpc, session_id, headers = _setup(tmp_path, status="idle")
+    external_id = asyncio.run(client.app.state.store.get_session(session_id)).externalSessionId
+    _send(client, session_id, headers, "from mobile", client_message_id="mobile-id").raise_for_status()
+
+    class Host(RuntimeHostClient):
+        connector_id = "test"
+
+        async def session_state_update(self, **kwargs):
+            pass
+
+        async def session_capabilities_update(self, capabilities):
+            pass
+
+    async def run(home):
+        socket_path = home / "ipc.sock"
+        locks = home / "thread-writer-locks"
+        locks.mkdir()
+        router = IpcRouter(discovery_timeout=0.1)
+        connector = CodexIpcClient(codex_home=home, socket_path=socket_path, allow_router=False)
+        desktop = CodexIpcClient(codex_home=home, socket_path=socket_path, allow_router=False)
+        sent = []
+
+        async def observe(_event):
+            pass
+
+        service = CodexIpcService(client=connector, codex_home=home, on_event=observe)
+        runtime = CodexRuntime(
+            config=RuntimeConfig(runtime="codex", revision=1, values={}), host=Host(),
+            ipc=connector, ipc_service=service, safe_ipc_write_routing=True, ipc_deeplink_handoff=False,
+        )
+        original = rpc.request
+
+        async def request(connector_id, method, params, *, timeout=30):
+            if method == "session.send_message":
+                return await dispatch_session_send_message(runtime, params)
+            return await original(connector_id, method, params, timeout=timeout)
+
+        async def claims_thread(params, _request):
+            return params["conversationId"] == external_id
+
+        async def discover(_request):
+            return {"supportsUntrustedAppInput": True}
+
+        async def start_turn(request):
+            sent.append(request.params)
+            return {"result": {"turn": {"id": "native-turn"}}}
+
+        async def follow(broadcast):
+            if not broadcast.params.get("following"):
+                return
+            await desktop.broadcast(
+                "thread-stream-state-changed",
+                {"conversationId": external_id, "hostId": "local", "change": {
+                    "type": "snapshot", "revision": 1, "conversationState": {
+                        "id": external_id, "threadRuntimeStatus": {"type": "idle"},
+                    },
+                }},
+                target_client_ids=[broadcast.source_client_id],
+            )
+
+        rpc.request = request
+        await router.listen(socket_path)
+        try:
+            with (locks / f"{external_id}.lock").open("wb") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX)
+                await connector.start()
+                await connector.wait_until_initialized(timeout=2)
+                service.follower.attach()
+                dispatcher = client.app.state.message_queue_dispatcher
+                await dispatcher.drain_now(session_id)
+                queued = await client.app.state.store.get_session_queue(session_id)
+                assert [item["status"] for item in queued["items"]] == ["queued"]
+                assert not sent
+
+                desktop.add_request_handler("thread-owner-discovery", claims_thread, discover)
+                desktop.add_request_handler("thread-follower-start-turn", claims_thread, start_turn)
+                desktop.add_broadcast_handler("thread-stream-following-changed", follow)
+                await desktop.start()
+                await desktop.wait_until_initialized(timeout=2)
+                await dispatcher.drain_now(session_id)
+                await dispatcher.drain_now(session_id)
+                assert len(sent) == 1
+                turn = sent[0]["turnStart"]["request"]
+                assert sent[0]["conversationId"] == turn["threadId"] == external_id
+                assert turn["clientUserMessageId"] == "mobile-id"
+                assert turn["input"][0]["text"] == "from mobile"
+        finally:
+            service.follower.detach()
+            await connector.stop()
+            await desktop.stop()
+            await router.close()
+
+    with tempfile.TemporaryDirectory(prefix="aa-ipc-e2e-", dir="/tmp") as home:
+        asyncio.run(run(Path(home)))
+    assert not _queue(client, session_id, headers)["items"]
 
 
 @pytest.mark.parametrize("event_workers, overload", [(0, False), (1, False), (1, True)])

@@ -109,6 +109,12 @@ SESSION_SOURCE_ERROR_CODES = {
     "missing": "session_missing",
 }
 
+_CODEX_WRITE_ROUTE_REFUSALS = {
+    "codex_ipc_no_client_found",
+    "codex_ipc_owner_unreachable",
+    "codex_ipc_unavailable",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class PersistedInlineAttachment:
@@ -670,6 +676,14 @@ class SessionRunService:
                 raise SessionRunInvalidConfigError(str(exc)) from exc
             return RpcResponsePayload(ok=result.ok, result={"planning": result.model_dump(mode="json")},
                 error=None if result.ok else RpcError(code=result.code or "planning_rejected", message=result.message or "规划操作未完成。"))
+        if (
+            not from_queue
+            and payload.queue == "auto"
+            and session.runtime == "codex"
+            and session.externalSessionId
+            and not payload.content.lstrip().startswith("/")
+        ):
+            return await self._enqueue_message(session, payload, user_id=user_id)
         runtime_status = await self._read_runtime_status(session)
         if not from_queue and payload.queue in {"auto", "interrupt"}:
             queued = await self._enqueue_if_busy(
@@ -729,10 +743,22 @@ class SessionRunService:
                 session.connectorId,
                 "session.send_message",
                 params,
+                timeout=90 if from_queue and session.runtime == "codex" else 30,
             )
         except ConnectorOfflineError as exc:
             await self._store.clear_active_run(session_id)
+            if from_queue:
+                # A disconnect after entering the RPC can also occur after delivery.
+                raise QueueDispatchFailure(
+                    "queue_dispatch_unknown", "The connector disconnected before confirming delivery.",
+                ) from exc
             raise SessionRunConflictError(str(exc)) from exc
+        except TimeoutError as exc:
+            await self._store.clear_active_run(session_id)
+            raise SessionRunTimeoutError({
+                "code": "message_outcome_unknown",
+                "message": "The connector did not confirm delivery. Check the session before retrying.",
+            }) from exc
         except ConnectorRpcError as exc:
             await self._store.clear_active_run(session_id)
             raise SessionRunUpstreamError(exc.message or exc.code) from exc
@@ -741,6 +767,14 @@ class SessionRunService:
             await self._persist_operation_source_state(session, result)
             code = result.get("code")
             message = result.get("message")
+            if (
+                from_queue
+                and session.runtime == "codex"
+                and result.get("executionState") == "rejected"
+                and isinstance(code, str)
+                and code in _CODEX_WRITE_ROUTE_REFUSALS
+            ):
+                raise QueueNotReadyError(code)
             raise SessionRunConflictError(
                 {
                     "code": code if isinstance(code, str) else "runtime_operation_failed",
@@ -776,6 +810,11 @@ class SessionRunService:
         busy = runtime_status in QUEUEABLE_SESSION_STATUSES
         if not busy and not await self._store.session_queue_has_items(session.id):
             return None
+        return await self._enqueue_message(session, payload, user_id=user_id)
+
+    async def _enqueue_message(
+        self, session: SessionView, payload: MessageCreateRequest, *, user_id: str,
+    ) -> RpcResponsePayload:
         await self._require_session_capability(session, SESSION_QUEUE, user_id=user_id)
         attachments = [
             {key: item.get(key) for key in ("fileId", "name", "mediaType", "size")}

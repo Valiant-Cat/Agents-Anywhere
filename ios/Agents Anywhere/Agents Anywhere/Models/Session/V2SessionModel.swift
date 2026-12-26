@@ -217,6 +217,11 @@ final class V2SessionModel: Identifiable {
         let pending = V2PendingMessage(id: UUID().uuidString, content: content, attachmentIDs: attachments,
                                       localAttachmentIDs: composer.attachments.map(\.id), attachments: composer.attachments)
         attachmentPreviews.remember(pending.attachments, clientID: pending.id)
+        let queueField = delivery.queueField ?? (
+            delivery == .send && canQueue && !content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+            && runtime.capabilities?.capability(id: "session.queue")?.metadata?["persistBeforeDispatch"] == .bool(true)
+            ? "auto" : nil
+        )
         // A queued message shows in the queue, not as a timeline bubble.
         let queues = delivery.queueField != nil
         if !queues { pendingMessages.append(pending); awaitingReplyID = pending.id }
@@ -236,7 +241,20 @@ final class V2SessionModel: Identifiable {
             didSubmit = true
             switch delivery {
             case .send:
-                _ = try await repository.send(sessionId: id, content: content, attachmentIDs: pending.attachmentIDs, clientMessageID: pending.id)
+                if let queueField {
+                    let response = try await repository.sendQueued(sessionId: id, content: content, attachmentIDs: pending.attachmentIDs,
+                                                                   clientMessageID: pending.id, queue: queueField)
+                    guard isValid else { return pending }
+                    if response.result?["delivery"]?.stringValue == "queued" {
+                        pendingMessages.removeAll { $0 === pending }
+                        if awaitingReplyID == pending.id { awaitingReplyID = nil }
+                        pending.update(.queued)
+                        repository.localWorkDidChange(sessionID: id)
+                        return pending
+                    }
+                } else {
+                    _ = try await repository.send(sessionId: id, content: content, attachmentIDs: pending.attachmentIDs, clientMessageID: pending.id)
+                }
             case .steer:
                 _ = try await repository.steer(sessionId: id, content: content, attachmentIDs: pending.attachmentIDs, clientMessageID: pending.id)
             case .queue, .interrupt:

@@ -1594,13 +1594,14 @@ async def send_message(
 ) -> RpcResponsePayload:
     try:
         result = await run_service.send_message(session_id, payload, user_id=user_id)
-        await _publish_session_protocol_update(
-            db,
-            broker,
-            manager,
-            runtime_state_cache,
-            session_id,
-        )
+        if not isinstance(result.result, dict) or result.result.get("delivery") != "queued":
+            await _publish_session_protocol_update(
+                db,
+                broker,
+                manager,
+                runtime_state_cache,
+                session_id,
+            )
         return result
     except SessionRunError as exc:
         await _best_effort_publish_session_protocol_update(

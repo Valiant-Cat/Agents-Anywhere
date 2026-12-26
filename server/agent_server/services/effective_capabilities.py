@@ -375,7 +375,11 @@ def server_queue_capability(
         available=available,
         allowed=allowed,
         unavailableReason=reason,
-        metadata={"source": "server.message_queue", "maxItems": MESSAGE_QUEUE_MAX_ITEMS},
+        metadata={
+            "source": "server.message_queue",
+            "maxItems": MESSAGE_QUEUE_MAX_ITEMS,
+            **({"persistBeforeDispatch": True} if session.runtime == "codex" and session.externalSessionId else {}),
+        },
     )
 
 

@@ -15,6 +15,7 @@ Agent 正在运行时，客户端可以继续发送消息。消息由 Server 排
 | 接管已开启 | `allowed: true`，否则 `unavailableReason` 为 `session_not_taken_over` |
 
 `metadata.maxItems` 是每个会话最多排队的条数（当前为 20）。客户端只在 `session.queue` 可用时发送 `queue` 字段。
+`metadata.persistBeforeDispatch: true` 表示普通发送也应使用 `queue: auto`，不必等到会话忙碌。没有此标志的服务端仍按原行为发送。
 
 ## 发送
 
@@ -24,7 +25,7 @@ Agent 正在运行时，客户端可以继续发送消息。消息由 Server 排
 | --- | --- | --- |
 | 不传 | 直接发送（与之前相同） | 409，`detail` 为纯文本 `session is <status>`（与之前相同） |
 | `never` | 直接发送 | 409，`detail` 为 `{code: "session_busy", message}` |
-| `auto` | 直接发送 | 排到队尾 |
+| `auto` | 已绑定原生会话的 Codex 普通消息先入队，再立即尝试派发；其他消息直接发送 | 排到队尾 |
 | `interrupt` | 直接发送 | 排到队头并打断当前回合，回合停下后立即发出 |
 
 队列里已有消息时，新消息即使遇到会话空闲也会排在它们后面，保证顺序。
@@ -43,7 +44,7 @@ Agent 正在运行时，客户端可以继续发送消息。消息由 Server 排
 }
 ```
 
-- 同一会话里同一个 `clientMessageId` 只排一次，重复提交返回已有的那一条。
+- 同一会话里同一个 `clientMessageId` 在队列项仍存在时只排一次；派发成功后不保留提交回执，客户端不能把这个 ID 当作允许自动重发的凭据。
 - 超过上限返回 409 `{code: "queue_full"}`。
 - `/plan` 等规划命令不排队，行为不变。
 - 设备离线时不排队，仍返回 409。
@@ -82,6 +83,7 @@ Agent 正在运行时，客户端可以继续发送消息。消息由 Server 排
 - 会话从忙碌变为空闲、接管重新开启、设备重新上线时，Server 尝试派发队头；另有每 30 秒一次的兜底扫描。派发在后台任务里进行，不阻塞 Connector 通知的处理。
 - 每次只派发队头，并且只在会话为 `idle` 时派发。上一回合以 `error` 结束时队列暂停，用户点「继续发送」（`resume`）、重试或立即发送后才继续。
 - 队头发送失败时变为 `failed`，后面的消息不会越过它，直到用户重试或删除。
+- Codex 明确在写入前拒绝（例如 IPC 写入者暂不可达）时，队头退回 `queued`，等待下一次唤醒或扫描。收到请求后断线、超时或无法确认是否启动则暂停在 `failed`，不自动重发。
 - 多个 Server 进程只会有一个发出同一条消息：Redis 认领之外，数据库里 `queued → sending` 的条件更新是最后一道保证。
 - 派发中途 Server 退出，留下的 `sending` 项在 120 秒后变为 `failed`（`queue_dispatch_unknown`），**不会自动重发**：Runtime 可能已经收到了这条消息，由用户确认后再重试。
 - 会话归档后队列在下一次派发时清空。

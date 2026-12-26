@@ -60,6 +60,7 @@ from connector.runtimes.codex.ipc.follower import (
     ThreadFollower,
 )
 from connector.runtimes.codex.ipc.timeline import (
+    TERMINAL_TURN_STATUSES,
     active_turn_id,
     turn_entities_in_order,
 )
@@ -213,7 +214,7 @@ class CodexIpcTurnController:
 
         Side effects:
         - registers the pending client message for timeline matching
-        - updates SessionState to waiting, then running or error
+        - updates SessionState once the owner accepts or rejects execution
         """
 
         message_id = client_message_id or str(uuid.uuid4())
@@ -225,16 +226,7 @@ class CodexIpcTurnController:
             client_message_id=client_message_id,
             text=content,
             attachments=attachments,
-        )
-        await self.session_states.update(
-            session_id=session_id,
-            external_session_id=thread.thread_id,
-            status="waiting",
-            metadata={
-                "attachment": "ipc",
-                "source": f"{IPC_SOURCE}.turn/start.requested",
-                "pendingSelectionScopes": [],
-            },
+            require_identity=True,
         )
         params = {
             "conversationId": thread.thread_id,
@@ -249,13 +241,12 @@ class CodexIpcTurnController:
                 "context": {"inheritThreadSettings": True},
             },
         }
-        known_turns = {key for key, _ in turn_entities_in_order(thread.state or {})}
         response = await self._send(thread, "thread-follower-start-turn", params)
         if response is not None and response.ok:
             turn = _turn_from_result(response.result)
             turn_id = turn.get("id") if isinstance(turn, Mapping) else None
         elif _outcome_unknown(response):
-            turn, turn_id = {}, await self._new_turn(thread.thread_id, known_turns)
+            turn, turn_id = {}, await self._confirmed_turn(thread.thread_id, message_id)
             logger.info(
                 "codex ipc start-turn outcome thread={} error={} confirmed={}",
                 thread.thread_id,
@@ -267,9 +258,18 @@ class CodexIpcTurnController:
                     ok=False,
                     code="codex_ipc_start_turn_outcome_unknown",
                     message=UNKNOWN_OUTCOME_MESSAGE,
-                    result={"externalSessionId": thread.thread_id, "transport": "ipc"},
+                    result={"externalSessionId": thread.thread_id, "transport": "ipc", "executionState": "unknown"},
                 )
+        elif response.error == "no-client-found":
+            self.pending_messages.pending_message_by_client_id(thread.thread_id, client_message_id)
+            return RuntimeOperationResult(
+                ok=False,
+                code="codex_ipc_no_client_found",
+                message=_error_message(response),
+                result={"externalSessionId": thread.thread_id, "transport": "ipc", "executionState": "rejected"},
+            )
         else:
+            self.pending_messages.pending_message_by_client_id(thread.thread_id, client_message_id)
             return await self._failed(
                 session_id,
                 thread,
@@ -277,14 +277,11 @@ class CodexIpcTurnController:
                 response,
                 result={"externalSessionId": thread.thread_id},
             )
+        if isinstance(turn_id, str) and turn_id:
+            self.pending_messages.bind_turn(thread.thread_id, client_message_id, turn_id)
         cached = self.session_states.get(session_id)
         # 回应可能晚于同一轮的完成通知，不能把已结束的任务重新置为运行中。
-        if (
-            cached is not None
-            and isinstance(turn_id, str)
-            and cached.metadata.get("turn_id") == turn_id
-            and cached.status in {"idle", "error"}
-        ):
+        if isinstance(turn_id, str) and self._turn_already_ended(thread, turn_id, cached):
             return RuntimeOperationResult(
                 ok=True,
                 result={
@@ -303,6 +300,7 @@ class CodexIpcTurnController:
             metadata={
                 "attachment": "ipc",
                 "source": f"{IPC_SOURCE}.turn/start",
+                "pendingSelectionScopes": [],
                 **({"turn_id": turn_id} if isinstance(turn_id, str) else {}),
             },
         )
@@ -672,17 +670,33 @@ class CodexIpcTurnController:
 
     # -- helpers -------------------------------------------------------------
 
-    async def _new_turn(self, thread_id: str, known_turns: set[str]) -> str | None:
-        """Wait until the owner's state shows a turn started after ``known_turns``."""
+    def _turn_already_ended(
+        self, thread: FollowedThread, turn_id: str, cached: SessionState | None,
+    ) -> bool:
+        if cached is not None and cached.metadata.get("turn_id") == turn_id and cached.status in {"idle", "error"}:
+            return True
+        followed = self.follower.get(thread.thread_id)
+        return any(
+            entity.get("turnId") == turn_id and entity.get("status") in TERMINAL_TURN_STATUSES
+            for _, entity in turn_entities_in_order((followed.state if followed else None) or {})
+        )
+
+    async def _confirmed_turn(self, thread_id: str, message_id: str) -> str | None:
+        """Confirm only this submission, not a concurrent Desktop turn."""
 
         deadline = time.monotonic() + START_TURN_CONFIRM_TIMEOUT
         while time.monotonic() < deadline:
             followed = self.follower.get(thread_id)
-            for key, entity in turn_entities_in_order(
+            for _, entity in turn_entities_in_order(
                 (followed.state if followed is not None else None) or {}
             ):
                 turn_id = entity.get("turnId")
-                if key not in known_turns and isinstance(turn_id, str) and turn_id:
+                params = entity.get("params")
+                if (
+                    isinstance(turn_id, str) and turn_id
+                    and isinstance(params, Mapping)
+                    and params.get("clientUserMessageId") == message_id
+                ):
                     return turn_id
             await asyncio.sleep(0.2)
         return None

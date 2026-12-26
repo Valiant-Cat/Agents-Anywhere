@@ -82,6 +82,43 @@ import Testing
         #expect(request.body?["queue"] == nil)
     }
 
+    @Test func idleSendUsesDurableQueueWhenAdvertised() async throws {
+        let http = TestHTTPTransport()
+        http.respond = { call in
+            if call.path.hasSuffix("/snapshot") || call.path.hasSuffix("/runtime/capabilities") {
+                let isSnapshot = call.path.hasSuffix("/snapshot")
+                var object = try fixtureObject(isSnapshot ? "snapshot" : "capabilities")
+                var queue = capability("session.queue")
+                queue["metadata"] = ["persistBeforeDispatch": true]
+                object[isSnapshot ? "effectiveCapabilities" : "capabilitySet"] = [
+                    "revision": 15, "capabilities": [capability("session.send_message"), queue],
+                ]
+                return try JSONSerialization.data(withJSONObject: object)
+            }
+            if call.path.hasSuffix("/runtime/messages") {
+                return try JSONSerialization.data(withJSONObject: ["ok": true, "result": [
+                    "delivery": "queued", "queuePosition": 1, "queue": queueObject(revision: 5, ids: ["q1"]),
+                ]])
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http)
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel() }
+        try await eventually { model.canSend && model.canQueue }
+        #expect(!model.queueMode)
+        model.draft = "Now"
+        let pending = try #require(await model.sendDraft())
+        let request = try #require(http.calls.last { $0.path.hasSuffix("/runtime/messages") })
+        #expect(request.body?["queue"]?.stringValue == "auto")
+        #expect(pending.delivery == .queued)
+        #expect(model.pendingMessages.isEmpty)
+        #expect(model.awaitingReplyID == nil)
+        #expect(model.queue?.items.map(\.id) == ["q1"])
+    }
+
     @Test func steerUsesTheSteerRoute() async throws {
         let http = TestHTTPTransport()
         http.respond = { call in try runningResponse(call) ?? http.defaultResponse(call) }

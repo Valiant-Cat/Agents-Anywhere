@@ -280,7 +280,7 @@ def test_late_start_confirmation_preserves_terminal_state(monkeypatch, terminal_
         active = {}
         controller = CodexIpcTurnController(
             client=SimpleNamespace(),
-            follower=SimpleNamespace(),
+            follower=SimpleNamespace(get=lambda _: None),
             host=host,
             session_states=states,
             active_turn_ids=active,
@@ -346,7 +346,7 @@ def test_controller_drives_owner_for_turns_and_approvals() -> None:
             result = await controller.start_turn("sess_1", thread, "通过 IPC 发送", client_message_id="cm-1")
             assert result.ok and result.result["turnId"] == "turn-new"
             assert active["sess_1"] == "turn-new"
-            assert [s["status"] for s in host.states] == ["waiting", "running"]
+            assert [s["status"] for s in host.states] == ["running"]
             method, params = owner.requests[-1]
             assert method == "thread-follower-start-turn"
             assert params["turnStart"]["request"]["input"][0]["text"] == "通过 IPC 发送"
@@ -390,17 +390,64 @@ def test_controller_drives_owner_for_turns_and_approvals() -> None:
             assert not failed.ok and failed.code.startswith("codex_ipc_")
             assert notices.get("notice_approval_x").status == "open"
 
-            # Start-turn failure marks the session as error.
+            # A missing route did not start a turn or change the runtime status.
             owner.fail_next = "no-client-found"
+            previous_state = states.get("sess_1")
             bad = await controller.start_turn("sess_1", thread, "x")
             assert not bad.ok and bad.code == "codex_ipc_no_client_found"
-            assert host.states[-1]["status"] == "error"
+            assert bad.result["executionState"] == "rejected"
+            assert states.get("sess_1") is previous_state
             assert follower.get(THREAD).status == "owner_lost"
             assert controller.attached_thread(THREAD) is None
 
             await client.stop()
             await owner_client.stop()
             await router.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("owner_message_id", [None, "desktop-message", "mobile-message"])
+def test_ambiguous_start_requires_native_message_identity(monkeypatch, owner_message_id):
+    from connector.runtimes.codex.ipc import control
+
+    async def run():
+        host = _Host()
+        states = RuntimeSessionStateCache("codex", host)
+        thread = FollowedThread(thread_id=THREAD, status="following", owner_client_id="owner", state=_state())
+        snapshot = _state()
+        history = snapshot["turnHistory"]["history"]
+        native_turn = _turn("new-turn", "inProgress", [
+            {"id": "native-user", "type": "userMessage", "content": [{"type": "text", "text": "same text"}]},
+        ])
+        native_turn["params"]["clientUserMessageId"] = owner_message_id
+        history["entitiesByKey"]["new-turn"] = native_turn
+        native = FollowedThread(thread_id=THREAD, status="following", owner_client_id="owner", state=snapshot)
+        pending = PendingClientMessageRegistry(connector_id="test")
+        controller = CodexIpcTurnController(
+            client=SimpleNamespace(), follower=SimpleNamespace(get=lambda _: native),
+            host=host, session_states=states, active_turn_ids={}, notices=CodexNoticeRegistry(),
+            pending_messages=pending,
+        )
+        request_ids = []
+
+        async def send(self, thread, method, params):
+            request_ids.append(params["turnStart"]["request"]["clientUserMessageId"])
+            return IpcResponse(request_id="r", result_type="error", error="thread-follower-start-turn-timeout")
+
+        monkeypatch.setattr(CodexIpcTurnController, "_send", send)
+        monkeypatch.setattr(control, "START_TURN_CONFIRM_TIMEOUT", 0.01)
+        result = await controller.start_turn("s", thread, "same text", client_message_id="mobile-message")
+        assert request_ids == ["mobile-message"]
+        converted = thread_snapshot_from_conversation_state(snapshot)["turns"][-1]["items"][0]
+        if owner_message_id == "mobile-message":
+            assert result.ok and result.result["turnId"] == "new-turn"
+            assert pending.attach_to_raw_item(THREAD, converted) == "mobile-message"
+        else:
+            assert not result.ok and result.code.endswith("_outcome_unknown")
+            assert result.result["executionState"] == "unknown"
+            assert states.get("s") is None
+            assert pending.attach_to_raw_item(THREAD, converted) is None
 
     asyncio.run(run())
 

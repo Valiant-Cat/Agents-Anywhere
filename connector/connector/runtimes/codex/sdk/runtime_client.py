@@ -6,10 +6,15 @@ from typing import Any, Protocol
 
 from openai_codex.generated.v2_all import Thread
 
+from connector.runtime_protocol import RuntimeConflictError
 from connector.runtimes.codex.sdk.events import CodexSdkEvent
 
 CodexNotificationMessage = CodexSdkEvent | dict[str, Any]
 NotificationHandler = Callable[[CodexNotificationMessage], Awaitable[None]]
+
+
+class CodexWriterConflict(RuntimeConflictError):
+    """Native thread/resume refused the write lock before starting a turn."""
 
 
 @dataclass(frozen=True, slots=True)

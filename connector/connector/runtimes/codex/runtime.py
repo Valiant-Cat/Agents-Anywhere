@@ -75,6 +75,7 @@ from connector.runtimes.codex.sdk.runtime_client import (
     CodexCompactResult,
     CodexModelListResult,
     CodexRuntimeClient,
+    CodexWriterConflict,
 )
 from connector.runtimes.codex.sessions.reader import CodexSessionReader
 from connector.runtimes.codex.timeline.accumulator import CodexTimelineAccumulator
@@ -84,6 +85,8 @@ from connector.runtimes.codex.turns.controller import CodexTurnController
 IPC_WRITE_ROUTE_TIMEOUT_SECONDS = 4.0
 IPC_WRITE_INITIALIZE_TIMEOUT_SECONDS = 1.0
 IPC_WRITE_DISCOVERY_TIMEOUT_MS = 3000
+IPC_HANDOFF_DISCOVERY_TIMEOUT_MS = IPC_WRITE_DISCOVERY_TIMEOUT_MS
+IPC_FIRST_SNAPSHOT_GRACE_SECONDS = 0.4
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,11 +360,10 @@ class CodexRuntime(AgentRuntime):
         """Choose exactly one writer without falling through from IPC to SDK.
 
         ``local`` is returned only when the Connector owns the thread or no
-        writer lock exists. Once an external writer lock is observed, failure
-        to reach its owner is a terminal routing result: resuming the thread in
-        our own app-server would only wait again and then collide with the same
-        lock. When no window answers for the locked thread, the running desktop
-        app is asked to take it over first (``_ipc_handoff_locked_thread``).
+        writer lock exists. Discovery and handoff can outlive the original
+        lock, so recheck it before refusing a write. When no window answers
+        for the locked thread, the running desktop app is asked to take it
+        over first (``_ipc_handoff_locked_thread``).
         """
 
         thread = self._ipc_attached_thread(session_id, external_session_id)
@@ -451,6 +453,9 @@ class CodexRuntime(AgentRuntime):
             )
         thread = await self._ipc_thread_with_state(controller, discovered, deadline)
         if thread is None and discovered.status in {"no_owner", "unreachable"}:
+            route = self._ipc_recheck_writer(thread_id)
+            if route is not None:
+                return route
             thread = await self._ipc_handoff_locked_thread(thread_id)
         if thread is not None:
             logger.info(
@@ -545,8 +550,28 @@ class CodexRuntime(AgentRuntime):
         ):
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining > 0:
-                await wait_until_state(discovered.thread_id, timeout=remaining)
+                await wait_until_state(
+                    discovered.thread_id, timeout=min(remaining, IPC_FIRST_SNAPSHOT_GRACE_SECONDS),
+                )
                 thread = controller.attached_thread(discovered.thread_id)
+                current = controller.follower.get(discovered.thread_id)
+                remaining = deadline - asyncio.get_running_loop().time()
+                if (
+                    thread is None
+                    and remaining > 0
+                    and current is not None
+                    and current.status == "following"
+                    and current.owner_client_id == discovered.owner_client_id
+                ):
+                    try:
+                        async with asyncio.timeout(remaining):
+                            await controller.follower.resync(discovered.thread_id)
+                            remaining = deadline - asyncio.get_running_loop().time()
+                            if remaining > 0:
+                                await wait_until_state(discovered.thread_id, timeout=remaining)
+                    except TimeoutError:
+                        pass
+                    thread = controller.attached_thread(discovered.thread_id)
         return thread
 
     async def _ipc_handoff_locked_thread(self, thread_id: str) -> FollowedThread | None:
@@ -564,6 +589,19 @@ class CodexRuntime(AgentRuntime):
             return None
         return await self._ipc_handoff_to_desktop(thread_id)
 
+    def _ipc_recheck_writer(self, thread_id: str) -> _CodexIpcWriteRoute | None:
+        """Prefer a newly ready IPC owner; only fall back on a confirmed unlock."""
+        controller = self._ipc_controller()
+        if controller is not None:
+            thread = controller.attached_thread(thread_id)
+            if thread is not None:
+                return _CodexIpcWriteRoute(kind="followed", thread=thread)
+        lock_probe = getattr(self.ipc_service, "thread_is_held", None)
+        if callable(lock_probe) and not lock_probe(thread_id):
+            logger.info("codex writer lock released during routing thread={}", thread_id)
+            return _CodexIpcWriteRoute(kind="local")
+        return None
+
     def _ipc_blocked_write_route(
         self,
         thread_id: str,
@@ -574,6 +612,9 @@ class CodexRuntime(AgentRuntime):
         started_at: float,
         detail: str | None = None,
     ) -> _CodexIpcWriteRoute:
+        route = self._ipc_recheck_writer(thread_id)
+        if route is not None:
+            return route
         elapsed_ms = (asyncio.get_running_loop().time() - started_at) * 1000
         # Owner discovery runs through whichever process routes Codex IPC, so a
         # stall reads differently when that is this Connector than when it is
@@ -639,7 +680,7 @@ class CodexRuntime(AgentRuntime):
             return None
         if not await ipc_deeplink.open_deeplink(url):
             return None
-        logger.info("codex ipc handed thread={} to the desktop app via deeplink", thread_id)
+        logger.info("codex ipc requested desktop handoff via deeplink thread={}", thread_id)
         deadline = asyncio.get_running_loop().time() + self.ipc_handoff_timeout_ms / 1000
         discovered: FollowedThread | None = None
         while asyncio.get_running_loop().time() < deadline:
@@ -647,10 +688,8 @@ class CodexRuntime(AgentRuntime):
             try:
                 discovered = await controller.follower.follow(
                     thread_id,
-                    discovery_timeout_ms=(
-                        self.ipc_handoff_timeout_ms
-                        if discovered is None
-                        else max(1, int(remaining * 1000))
+                    discovery_timeout_ms=min(
+                        IPC_HANDOFF_DISCOVERY_TIMEOUT_MS, max(1, int(remaining * 1000))
                     ),
                 )
             except Exception as exc:  # noqa: BLE001 - the window may still be resuming
@@ -662,12 +701,16 @@ class CodexRuntime(AgentRuntime):
                 thread = await self._ipc_thread_with_state(controller, discovered, deadline)
                 if thread is not None:
                     return thread
-            if discovered is None or discovered.status != "no_owner":
+            if discovered is None or discovered.status not in {"no_owner", "unreachable"}:
                 return controller.attached_thread(thread_id)
+            if self.safe_ipc_write_routing:
+                route = self._ipc_recheck_writer(thread_id)
+                if route is not None:
+                    return route.thread
             if asyncio.get_running_loop().time() >= deadline:
                 break
-            # Desktop receives the deep link asynchronously. A transient
-            # no-client-found means it has not registered the thread yet.
+            # A slow router can miss the window that registered after the
+            # first discovery. Retry discovery, never the write itself.
             await asyncio.sleep(min(0.1, deadline - asyncio.get_running_loop().time()))
         return controller.attached_thread(thread_id)
 
@@ -1079,9 +1122,7 @@ class CodexRuntime(AgentRuntime):
                 attachments=attachments,
                 client_message_id=client_message_id,
             )
-        except RuntimeConflictError as exc:
-            if not self._is_external_writer_conflict(exc):
-                raise
+        except CodexWriterConflict:
             recovered = await self._recover_after_writer_conflict(
                 session_id=session_id,
                 external_session_id=external_session_id,
@@ -1114,24 +1155,21 @@ class CodexRuntime(AgentRuntime):
                     "codex writer conflict cleared; retrying local resume thread={}",
                     external_session_id,
                 )
-                return await self._turns.start_turn(
-                    session_id=session_id,
-                    external_session_id=external_session_id,
-                    content=content,
-                    selections=selections,
-                    attachments=attachments,
-                    client_message_id=client_message_id,
-                )
+                try:
+                    return await self._turns.start_turn(
+                        session_id=session_id,
+                        external_session_id=external_session_id,
+                        content=content,
+                        selections=selections,
+                        attachments=attachments,
+                        client_message_id=client_message_id,
+                    )
+                except CodexWriterConflict:
+                    return self._ipc_blocked_operation(
+                        _CodexIpcWriteRoute(kind="blocked", status="unreachable"),
+                        external_session_id,
+                    )
             raise
-
-    @staticmethod
-    def _is_external_writer_conflict(error: RuntimeConflictError) -> bool:
-        message = str(error).lower()
-        return (
-            "already has an active writer" in message
-            or "由其他进程持有写入权限" in message
-            or "writer lock" in message
-        )
 
     async def _recover_after_writer_conflict(
         self,
@@ -1155,6 +1193,7 @@ class CodexRuntime(AgentRuntime):
         if not thread_id or controller is None or service is None:
             return _CodexIpcWriteRoute(kind="blocked", status="unreachable")
 
+        discovered: FollowedThread | None = None
         try:
             discovered = await controller.follower.follow(
                 thread_id,
@@ -1176,14 +1215,19 @@ class CodexRuntime(AgentRuntime):
                 exc,
             )
 
-        lock_probe = getattr(service, "thread_is_held", None)
-        if callable(lock_probe) and not lock_probe(thread_id):
-            return _CodexIpcWriteRoute(kind="local")
+        route = self._ipc_recheck_writer(thread_id)
+        if route is not None:
+            return route
 
-        handed_off = await self._ipc_handoff_locked_thread(thread_id)
+        handed_off = None
+        if discovered is None or discovered.status != "following":
+            handed_off = await self._ipc_handoff_locked_thread(thread_id)
         if handed_off is not None:
             return _CodexIpcWriteRoute(kind="followed", thread=handed_off)
 
+        route = self._ipc_recheck_writer(thread_id)
+        if route is not None:
+            return route
         return _CodexIpcWriteRoute(
             kind="blocked",
             code="codex_ipc_owner_unreachable",
