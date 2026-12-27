@@ -963,7 +963,7 @@ private fun SessionDetailVisit(
         val clientMessageId = retryClientMessageId ?: "opt_${UUID.randomUUID()}"
         val pendingAttachments = attachments
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (delivery == MessageDelivery.Queue || delivery == MessageDelivery.Interrupt) {
+        if (requestedDelivery == MessageDelivery.Queue || requestedDelivery == MessageDelivery.Interrupt) {
             // The Server keeps the message until the session can take it: the
             // queue panel shows it, and the timeline gets it once it is sent.
             if (queueSubmitting) return
@@ -1025,6 +1025,7 @@ private fun SessionDetailVisit(
             controller.sendMessage(id, text, clientMessageId, uploadedAttachments = uploadedAttachments, delivery = delivery)
                 .onSuccess { result ->
                     clearComposerDraft()
+                    state = state.copy(queue = mergeQueueState(state.queue, result.queue))
                     state = controller.markOptimisticMessage(
                         sessionId = id,
                         state = state,

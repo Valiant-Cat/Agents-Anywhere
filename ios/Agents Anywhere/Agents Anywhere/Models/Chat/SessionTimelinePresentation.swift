@@ -160,6 +160,10 @@ final class SessionTimelinePresentation {
                 for await value in observations {
                     guard !Task.isCancelled, let self else { return }
                     self.receive(value)
+                    // Local sends must not wait behind an assistant reveal batch.
+                    // Keep confirmed placeholders until that batch publishes echoes.
+                    let handoff = self.pendingMessages.filter { $0.delivery == .confirmed }
+                    self.synchronizePending(session.pendingMessages + handoff)
                     onObservation?(value)
                 }
             }

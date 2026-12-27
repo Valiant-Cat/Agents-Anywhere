@@ -113,9 +113,9 @@ import Testing
         let pending = try #require(await model.sendDraft())
         let request = try #require(http.calls.last { $0.path.hasSuffix("/runtime/messages") })
         #expect(request.body?["queue"]?.stringValue == "auto")
-        #expect(pending.delivery == .queued)
-        #expect(model.pendingMessages.isEmpty)
-        #expect(model.awaitingReplyID == nil)
+        #expect(pending.delivery == .accepted)
+        #expect(model.pendingMessages.first === pending)
+        #expect(model.awaitingReplyID == pending.id)
         #expect(model.queue?.items.map(\.id) == ["q1"])
     }
 

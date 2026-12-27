@@ -246,9 +246,9 @@ final class V2SessionModel: Identifiable {
                                                                    clientMessageID: pending.id, queue: queueField)
                     guard isValid else { return pending }
                     if response.result?["delivery"]?.stringValue == "queued" {
-                        pendingMessages.removeAll { $0 === pending }
-                        if awaitingReplyID == pending.id { awaitingReplyID = nil }
-                        pending.update(.queued)
+                        // Durable admission is still an ordinary send in the UI.
+                        // Keep its bubble until the matching timeline echo arrives.
+                        pending.update(.accepted)
                         repository.localWorkDidChange(sessionID: id)
                         return pending
                     }

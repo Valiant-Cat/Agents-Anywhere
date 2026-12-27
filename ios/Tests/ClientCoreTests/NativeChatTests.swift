@@ -217,6 +217,32 @@ import Testing
         try await eventually { stopped }
     }
 
+    @Test func localSendDoesNotWaitForAssistantRevealBatch() async throws {
+        let http = TestHTTPTransport()
+        let repo = repository(transport: http)
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let timeline = SessionTimelinePresentation()
+        let running = Task { await timeline.run(sessionID: model.id, repository: repo) }
+        defer { running.cancel() }
+        try await eventually { model.canSend && !timeline.rows.isEmpty }
+        timeline.stage([try item("An assistant reply still revealing")], animate: true)
+        timeline.flush(now: ProcessInfo.processInfo.systemUptime + 60)
+        model.draft = "Show this immediately"
+        var releaseUpload = false
+        let sending = Task {
+            await model.sendDraft { _ in
+                while !releaseUpload { try await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        defer { releaseUpload = true; sending.cancel() }
+        try await eventually { timeline.pendingMessages.first?.content == "Show this immediately" }
+        #expect(timeline.pendingMessages.first?.delivery == .sending)
+        #expect(http.count("/runtime/messages") == 0)
+        releaseUpload = true
+        _ = await sending.value
+    }
+
     @Test func unsupportedCatalogDoesNotHideTheOtherAvailableCatalog() async throws {
         let http = TestHTTPTransport(); let repo = repository(transport: http)
         defer { repo.reset() }

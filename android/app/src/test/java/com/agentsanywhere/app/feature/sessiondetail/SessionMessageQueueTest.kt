@@ -98,6 +98,33 @@ class SessionMessageQueueTest {
     }
 
     @Test
+    fun durableAdmissionKeepsTheOrdinarySendBubbleUntilEcho() = withServer(
+        MockResponse().setHeader("Content-Type", "application/json").setBody(
+            """{"ok":true,"result":{"delivery":"queued"}}""",
+        ),
+    ) { _, controller ->
+        val staged = controller.addOptimisticMessage(
+            sessionId = SESSION_ID,
+            state = opened(),
+            text = "show immediately",
+            clientMessageId = "local-send",
+        )
+        assertEquals("pending", staged.messages.single { it.id == "local-send" }.status)
+        val result = controller.sendMessage(
+            SESSION_ID, "show immediately", "local-send", delivery = MessageDelivery.Queue,
+        ).getOrThrow()
+        assertTrue(result.queued)
+        val accepted = controller.markOptimisticMessage(
+            sessionId = SESSION_ID,
+            state = staged,
+            clientMessageId = "local-send",
+            status = "sent",
+        )
+        assertEquals("sent", accepted.messages.single { it.id == "local-send" }.status)
+        assertEquals(listOf("local-send"), controller.optimisticMessages(SESSION_ID).map { it.id })
+    }
+
+    @Test
     fun directSendLeavesTheQueueFieldOut() = withServer(
         MockResponse().setHeader("Content-Type", "application/json").setBody("""{"ok":true,"result":{}}"""),
     ) { server, controller ->
