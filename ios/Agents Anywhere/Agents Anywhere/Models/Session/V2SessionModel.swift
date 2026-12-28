@@ -101,6 +101,18 @@ final class V2SessionModel: Identifiable {
     let runtime = V2SessionRuntimeModel()
     /// The server-owned message queue, from the snapshot and `runtime.queue.updated`.
     private(set) var queue: V2SessionQueueState?
+    /// Ordinary sends already have a timeline bubble; only explicit waiting
+    /// messages and actionable failures belong in the queue panel.
+    var visibleQueueItems: [V2SessionQueueItem] {
+        let ordinaryIDs = Set(pendingMessages.map(\.id))
+        return (queue?.items ?? []).filter { $0.status == .failed || !ordinaryIDs.contains($0.clientMessageId) }
+    }
+    func isDispatching(_ pending: V2PendingMessage) -> Bool {
+        queue?.items.contains { $0.clientMessageId == pending.id && $0.status != .failed } == true
+    }
+    func dispatchFailure(_ pending: V2PendingMessage) -> V2RuntimeError? {
+        queue?.items.first { $0.clientMessageId == pending.id && $0.status == .failed }?.error
+    }
     let notices = SessionNoticeStore()
     private(set) var metadata: V2SessionMeta?
     private(set) var timeline: [V2TimelineItemModel] = []
@@ -131,6 +143,11 @@ final class V2SessionModel: Identifiable {
 
     var canSend: Bool { isValid && runtime.allows("session.send_message") && !notices.notices.contains { $0.blocks(id) } }
     var canQueue: Bool { isValid && runtime.allows("session.queue") }
+    func displayTitle(fallback: String?) -> String {
+        [metadata?.title, fallback].compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            ?? String(localized: "会话")
+    }
     /// While a turn runs, or earlier messages still wait, a new message goes to
     /// the server-owned queue instead of being refused.
     var queueMode: Bool {
@@ -305,6 +322,7 @@ final class V2SessionModel: Identifiable {
     /// An explicit UI action may dismiss a reviewed outcome; it never resends it.
     func dismissPendingMessage(id: String) {
         pendingMessages.removeAll { $0.id == id && $0.delivery != .sending }
+        if awaitingReplyID == id, !pendingMessages.contains(where: { $0.id == id }) { awaitingReplyID = nil }
         repository?.localWorkDidChange(sessionID: self.id)
     }
 

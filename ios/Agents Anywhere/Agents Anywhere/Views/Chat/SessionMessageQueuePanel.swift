@@ -10,8 +10,8 @@ struct SessionMessageQueuePanel: View {
     private static let collapsedCount = 2
 
     var body: some View {
-        if let queue = chat.session.queue, !queue.items.isEmpty {
-            let items = queue.items
+        if let queue = chat.session.queue, !chat.session.visibleQueueItems.isEmpty {
+            let items = chat.session.visibleQueueItems
             let pause = queue.pause(status: chat.session.runtime.state?.status)
             let canControl = chat.canManageQueue
             VStack(alignment: .leading, spacing: 4) {

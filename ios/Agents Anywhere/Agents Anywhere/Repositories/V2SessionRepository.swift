@@ -23,6 +23,8 @@ final class V2SessionRepository {
     private var entries: [V2SessionID: Entry] = [:]
     private var accessCounter = 0
     private var suspended = false
+    private var suspensionTask: Task<Void, Never>?
+    private var suspensionDeadline: Date?
     private(set) var network = V2NetworkStatus()
 
     init(
@@ -389,9 +391,19 @@ final class V2SessionRepository {
     func queue(sessionId: V2SessionID, action: V2SessionQueueAction) async throws -> V2SessionQueueState {
         try requireNetwork()
         let entry = entry(for: sessionId)
+        let previousItems = entry.projection?.data.queue?.items ?? []
         let queue = try await detail.queue(sessionId: sessionId, action: action)
         try requireCurrent(entry)
         applyQueue(queue, entry: entry)
+        let removed: [V2SessionQueueItem]
+        switch action {
+        case let .delete(id): removed = previousItems.filter { $0.id == id }
+        case .clear: removed = previousItems.filter { $0.status != .sending }
+        default: removed = []
+        }
+        for item in removed where !queue.items.contains(where: { $0.id == item.id }) {
+            entry.model.dismissPendingMessage(id: item.clientMessageId)
+        }
         return queue
     }
 
@@ -482,12 +494,30 @@ final class V2SessionRepository {
         }
     }
 
+    func suspend(after delay: Duration, onSuspend: @escaping @MainActor () -> Void = {}) {
+        suspensionTask?.cancel()
+        let components = delay.components
+        suspensionDeadline = now().addingTimeInterval(Double(components.seconds) + Double(components.attoseconds) / 1e18)
+        suspensionTask = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self else { return }
+            self.suspend()
+            onSuspend()
+        }
+    }
+
     func suspend() {
+        suspensionTask?.cancel(); suspensionTask = nil
+        suspensionDeadline = nil
         suspended = true
         for entry in entries.values { stop(entry); emit(entry, persist: false) }
     }
 
     func resume() {
+        if let deadline = suspensionDeadline, now() >= deadline { suspend() }
+        suspensionTask?.cancel(); suspensionTask = nil
+        suspensionDeadline = nil
+        guard suspended else { return }
         suspended = false
         for entry in entries.values { start(entry) }
     }
@@ -527,6 +557,8 @@ final class V2SessionRepository {
 
     /// Cancellation plus identity checks prevent late responses from repopulating a signed-out cache.
     func reset() {
+        suspensionTask?.cancel(); suspensionTask = nil
+        suspensionDeadline = nil
         persistenceTask?.cancel(); persistenceTask = nil
         let old = Array(entries.values)
         entries.removeAll()
@@ -539,9 +571,13 @@ final class V2SessionRepository {
         entry.historyTask?.cancel()
         entry.historyTask = nil
         let version = entry.readVersion
+        let loadID = UUID()
+        entry.loadID = loadID
         let task = Task { [self] in
             defer {
-                if entry.readVersion == version { entry.loadTask = nil }
+                // A newer read version can invalidate this result without replacing
+                // the task. Still release it so recovery can request a new snapshot.
+                if entry.loadID == loadID { entry.loadTask = nil }
                 evict()
             }
             let snapshot = try await detail.load(
@@ -836,6 +872,7 @@ private final class Entry {
     var connectionID = UUID()
     var observers: [UUID: AsyncStream<V2SessionObservation>.Continuation] = [:]
     var loadTask: Task<V2SessionData, Error>?
+    var loadID = UUID()
     var historyTask: Task<V2SessionData, Error>?
     var catalogTask: Task<V2SessionCatalogs, Error>?
     var recoveryTask: Task<Void, Error>?

@@ -553,6 +553,44 @@ test("a failed send from an earlier visit cannot roll back a later send's waitin
   await act(async () => { second.resolve({}); await newSend })
 })
 
+test("durable ordinary send renders immediately without a duplicate queue panel", async t => {
+  const f = await fixture(t)
+  const caps = { capabilities: ["session.send_message", "session.queue"].map(capabilityId => ({
+    capabilityId, supported: true, available: true, allowed: true,
+    metadata: capabilityId === "session.queue" ? { persistBeforeDispatch: true } : {},
+  })) }
+  t.mock.method(dashboardApi, "getSessionSnapshot", async (_token, id) => ({ ...snapshot(id), effectiveCapabilities: caps }))
+  t.mock.method(dashboardApi, "getSessionRuntimeCapabilities", async () => ({ capabilitySet: caps }))
+  t.mock.method(dashboardApi, "getSessionQueue", async () => ({ sessionId: "a", revision: 0, items: [] }))
+  const pending = deferred()
+  let submittedID
+  t.mock.method(dashboardApi, "sendSessionMessage", (_token, _id, _text, options) => {
+    assert.equal(options.queue, "auto")
+    submittedID = options.clientMessageId
+    return pending.promise
+  })
+  globalThis.qaWorkspace.markOptimisticMessageDelivery = () => {}
+  await f.render("a"); await f.subscribe("a")
+  let send
+  await act(async () => { send = globalThis.qaComposer.onSend("show immediately", [], {}) })
+  assert.ok([...f.host.querySelectorAll("[data-item]")].some(row => row.textContent === "show immediately"))
+  await act(async () => {
+    pending.resolve({ ok: true, result: { delivery: "queued", queue: { sessionId: "a", revision: 1, items: [{
+      messageId: "q1", sessionId: "a", clientMessageId: submittedID, content: "show immediately",
+      status: "queued", position: 1, interruptRequested: false, error: null,
+    }] } } })
+    assert.equal(await send, true)
+  })
+  assert.equal(f.host.querySelector('[data-testid="session-message-queue"]'), null)
+  await act(async () => f.socket("a").receive(event("a", "runtime.queue.updated", {
+    queue: { sessionId: "a", revision: 2, items: [{
+      messageId: "q1", sessionId: "a", clientMessageId: submittedID, content: "show immediately",
+      status: "failed", position: 1, interruptRequested: false, error: { code: "x", message: "failed" },
+    }] },
+  })))
+  assert.ok(f.host.querySelector('[data-testid="session-message-queue"]'))
+})
+
 test("each visit restores its own saved draft", async t => {
   const f = await fixture(t)
   t.after(() => window.localStorage.clear())

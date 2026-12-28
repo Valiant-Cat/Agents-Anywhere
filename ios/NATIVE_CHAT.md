@@ -84,8 +84,12 @@ Semantic error and availability colors remain separate from the primary color.
   real composer. Opening and foreground resume establish the live channel first:
   the toolbar shows “正在连接…” or “正在重连…”, then “正在同步会话状态…” while
   subscription recovery and live-state refresh run; a failed refresh keeps cached
-  history visible instead of replacing it. Returning from the background resumes
-  the existing projection and recovers incrementally, without reloading the
+  history visible instead of replacing it. A brief background visit keeps the
+  existing session channel for up to 15 seconds while a finite UIKit background
+  task completes synchronization and cache writes; foregrounding cancels the
+  delayed suspension. Expiration or denied execution suspends immediately. No
+  audio/location background mode is requested. Longer background visits resume
+  the existing projection and recover incrementally, without reloading the
   opening snapshot. Network
   loading still waits for the sidebar animation's completion and another 120 ms;
   a new selection cancels the pending start, and a `StateObject` lifetime holder

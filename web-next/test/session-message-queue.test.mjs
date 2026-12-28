@@ -9,6 +9,7 @@ import {
   queueItemEditable,
   queuePause,
   readQueueState,
+  visibleQueueItems,
 } from "../src/features/message-queue/queue-model.ts"
 
 const item = (id, status = "queued", position = 1) => ({
@@ -16,6 +17,13 @@ const item = (id, status = "queued", position = 1) => ({
   interruptRequested: false, error: status === "failed" ? { code: "x", message: "boom" } : null,
 })
 const queue = (revision, items = []) => ({ sessionId: "s", revision, items })
+
+test("ordinary admission stays in the bubble while explicit queue and failures remain actionable", () => {
+  const ordinary = item("a"), waiting = item("b"), failed = item("c", "failed")
+  assert.deepEqual(visibleQueueItems(queue(1, [ordinary, waiting, failed]), ["cm-a", "cm-c"]), [waiting, failed])
+  assert.deepEqual(visibleQueueItems(queue(2, [{ ...ordinary, status: "sending" }]), ["cm-a"]), [])
+  assert.deepEqual(visibleQueueItems(null, ["cm-a"]), [])
+})
 
 test("an older queue revision never replaces a newer one", () => {
   const newer = queue(5, [item("a")])

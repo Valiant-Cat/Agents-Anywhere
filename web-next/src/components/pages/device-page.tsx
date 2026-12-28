@@ -326,6 +326,7 @@ export function DevicePage() {
   const [runtimes, setRuntimes] = React.useState<DeviceRuntimeView[]>([])
   const [runtimeTypes, setRuntimeTypes] = React.useState<RuntimeTypeView[]>([])
   const [runtimesLoading, setRuntimesLoading] = React.useState(false)
+  const [runtimeTab, setRuntimeTab] = React.useState("configured")
   const [discoveringRuntimes, setDiscoveringRuntimes] = React.useState(false)
   const [sessions, setSessions] = React.useState<DeviceSession[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -812,8 +813,11 @@ export function DevicePage() {
           {runtimesLoading ? <LoadingState className="min-h-24" /> : (
             <TooltipProvider>
               <div className="flex flex-col gap-5">
-                <div>
-                  <h3 className="mb-2 text-sm font-medium">{t("configuredRuntimes")}</h3>
+                <ToggleGroup type="single" value={runtimeTab} onValueChange={(value) => { if (value) setRuntimeTab(value) }}>
+                  <ToggleGroupItem value="configured">{t("configuredRuntimes")}</ToggleGroupItem>
+                  <ToggleGroupItem value="available">{t("availableRuntimeTypes")}</ToggleGroupItem>
+                </ToggleGroup>
+                <div hidden={runtimeTab !== "configured"}>
                   {configuredRuntimes.length === 0 ? (
                     <p className="px-2 py-3 text-sm text-muted-foreground">{t("noConfiguredRuntimes")}</p>
                   ) : (
@@ -906,10 +910,7 @@ export function DevicePage() {
                   )}
                 </div>
 
-                <Separator />
-
-                <div>
-                  <h3 className="mb-2 text-sm font-medium">{t("availableRuntimeTypes")}</h3>
+                <div hidden={runtimeTab !== "available"}>
                   {availableRuntimeTypes.length === 0 ? (
                     <p className="px-2 py-3 text-sm text-muted-foreground">{t("noRuntimeTypes")}</p>
                   ) : (

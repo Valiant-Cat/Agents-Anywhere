@@ -2208,7 +2208,10 @@ private fun SessionDetailVisit(
                                     androidx.compose.material3.AlertDialog(onDismissRequest={goalReplacement=null},title={androidx.compose.material3.Text(stringResource(R.string.goal_replace_title))},text={androidx.compose.material3.Text(replacement.first,maxLines=4)},confirmButton={androidx.compose.material3.TextButton(onClick={goalReplacement=null;goalAction("set",replacement.first,replacement.second,true)}){androidx.compose.material3.Text(stringResource(R.string.goal_replace))}},dismissButton={androidx.compose.material3.TextButton(onClick={goalReplacement=null}){androidx.compose.material3.Text(stringResource(R.string.goal_cancel))}})
                                 }
                                 if (planTarget == null) SessionMessageQueuePanel(
-                                    queue = state.queue,
+                                    queue = state.queue?.let { queue ->
+                                        val ordinaryIds = state.messages.filter { it.optimistic }.mapNotNull { it.clientMessageId }.toSet()
+                                        queue.copy(items = queue.items.filter { it.status == "failed" || it.clientMessageId !in ordinaryIds })
+                                    },
                                     runtimeStatus = runtimeStatus,
                                     darkMode = darkMode,
                                     canControl = queueUsable,

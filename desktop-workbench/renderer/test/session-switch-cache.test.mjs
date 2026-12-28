@@ -87,7 +87,7 @@ async function fixture(t) {
     sessionControllers: controllers, sessionStateCache: cache, getOptimisticSessionState: () => null, getOptimisticItems: () => empty,
     isOptimisticSession: () => false, sessionCreations: {}, clearResolvedOptimisticMessages: noop,
     filterFailedMessages: (_sessionId, items) => items, discardFailedMessage: noop,
-    addOptimisticMessage: noop, markOptimisticMessageFailed: noop, consumeComposerInsertion: noop,
+    addOptimisticMessage: noop, markOptimisticMessageFailed: noop, markOptimisticMessageDelivery: noop, consumeComposerInsertion: noop,
   }
   const snapshotCalls = [], recoveryCalls = [], noticeCalls = []
   t.mock.method(dashboardApi, "getSessionSnapshot", async (_token, id) => { snapshotCalls.push(id); return snapshot(id) })
@@ -478,6 +478,53 @@ test("a failed send from an earlier visit cannot roll back a later send's waitin
   await act(async () => { first.reject(new Error("late failure")); await oldSend })
   assert.equal(globalThis.qaComposer.runtimeState.status, "waiting")
   await act(async () => { second.resolve({}); await newSend })
+})
+
+test("durable ordinary send shows one bubble before HTTP completion or an agent reply", async t => {
+  const f = await fixture(t)
+  const caps = { capabilities: ["session.send_message", "session.queue"].map(capabilityId => ({
+    capabilityId, supported: true, available: true, allowed: true,
+    metadata: capabilityId === "session.queue" ? { persistBeforeDispatch: true } : {},
+  })) }
+  t.mock.method(dashboardApi, "getSessionSnapshot", async (_token, id) => ({ ...snapshot(id), effectiveCapabilities: caps }))
+  t.mock.method(dashboardApi, "getSessionRuntimeCapabilities", async () => ({ capabilitySet: caps }))
+  t.mock.method(dashboardApi, "getSessionQueue", async () => ({ sessionId: "a", revision: 0, items: [] }))
+  const pending = deferred()
+  let submittedID
+  const deliveries = []
+  globalThis.qaWorkspace.markOptimisticMessageDelivery = (id, status) => deliveries.push([id, status])
+  t.mock.method(dashboardApi, "sendSessionMessage", (_token, _id, _text, options) => {
+    assert.equal(options.queue, "auto")
+    submittedID = options.clientMessageId
+    return pending.promise
+  })
+  await f.render("a"); await f.subscribe("a")
+  const bubbles = () => [...f.host.querySelectorAll("[data-item]")].filter(row => row.textContent === "show immediately")
+  let send
+  await act(async () => { send = globalThis.qaComposer.onSend("show immediately", [], {}) })
+  assert.equal(bubbles().length, 1, "render the local bubble while HTTP is still pending")
+  await act(async () => {
+    pending.resolve({ ok: true, result: { delivery: "queued", queue: { sessionId: "a", revision: 1, items: [{
+      messageId: "q1", sessionId: "a", clientMessageId: submittedID, content: "show immediately",
+      status: "queued", position: 1, interruptRequested: false, error: null,
+    }] } } })
+    assert.equal(await send, true)
+  })
+  assert.equal(bubbles().length, 1, "retain exactly one bubble while durable dispatch is pending")
+  assert.equal(f.host.querySelector('[data-testid="session-message-queue"]'), null)
+  await act(async () => f.socket("a").receive(event("a", "runtime.queue.updated", {
+    queue: { sessionId: "a", revision: 2, items: [] },
+  }, 11)))
+  assert.ok(deliveries.some(([id, status]) => id === submittedID && status === "sent"))
+  assert.equal(bubbles().length, 1, "dispatch completion does not require an assistant reply")
+  const echoed = {
+    ...item("server-user-message", "show immediately", 12),
+    role: "user", source: { runtime: "codex", clientMessageId: submittedID },
+  }
+  await act(async () => f.socket("a").receive(event("a", "timeline.item_created", { item: echoed }, 12)))
+  await f.flush()
+  assert.equal(bubbles().length, 1, "the authoritative user echo replaces rather than duplicates the local bubble")
+  assert.ok(f.host.querySelector('[data-item="server-user-message"]'))
 })
 
 test("each visit restores its own saved draft", async t => {

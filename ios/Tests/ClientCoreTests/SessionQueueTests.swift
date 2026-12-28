@@ -85,6 +85,9 @@ import Testing
     @Test func idleSendUsesDurableQueueWhenAdvertised() async throws {
         let http = TestHTTPTransport()
         http.respond = { call in
+            if call.path.contains("/runtime/queue/") {
+                return try JSONSerialization.data(withJSONObject: queueObject(revision: 7, ids: []))
+            }
             if call.path.hasSuffix("/snapshot") || call.path.hasSuffix("/runtime/capabilities") {
                 let isSnapshot = call.path.hasSuffix("/snapshot")
                 var object = try fixtureObject(isSnapshot ? "snapshot" : "capabilities")
@@ -96,8 +99,12 @@ import Testing
                 return try JSONSerialization.data(withJSONObject: object)
             }
             if call.path.hasSuffix("/runtime/messages") {
+                var queue = queueObject(revision: 5, ids: ["q1"])
+                var items = queue["items"] as! [[String: Any]]
+                items[0]["clientMessageId"] = call.body?["clientMessageId"]?.stringValue
+                queue["items"] = items
                 return try JSONSerialization.data(withJSONObject: ["ok": true, "result": [
-                    "delivery": "queued", "queuePosition": 1, "queue": queueObject(revision: 5, ids: ["q1"]),
+                    "delivery": "queued", "queuePosition": 1, "queue": queue,
                 ]])
             }
             return try http.defaultResponse(call)
@@ -117,6 +124,21 @@ import Testing
         #expect(model.pendingMessages.first === pending)
         #expect(model.awaitingReplyID == pending.id)
         #expect(model.queue?.items.map(\.id) == ["q1"])
+        #expect(model.visibleQueueItems.isEmpty)
+        #expect(model.isDispatching(pending))
+        var failedQueue = queueObject(revision: 6, ids: ["q1"], status: "failed")
+        var failedItems = failedQueue["items"] as! [[String: Any]]
+        failedItems[0]["clientMessageId"] = pending.id
+        failedQueue["items"] = failedItems
+        var data = try #require(repo.cached(sessionId: "session"))
+        data.queue = try decode(failedQueue, as: V2SessionQueueState.self)
+        model.update(.init(sessionId: "session", data: data, connection: .connected, error: nil), network: .init())
+        #expect(model.visibleQueueItems.map(\.id) == ["q1"])
+        #expect(!model.isDispatching(pending))
+        #expect(model.dispatchFailure(pending)?.message == "boom")
+        _ = try await repo.queue(sessionId: "session", action: .delete(messageId: "q1"))
+        #expect(model.pendingMessages.isEmpty)
+        #expect(model.awaitingReplyID == nil)
     }
 
     @Test func steerUsesTheSteerRoute() async throws {

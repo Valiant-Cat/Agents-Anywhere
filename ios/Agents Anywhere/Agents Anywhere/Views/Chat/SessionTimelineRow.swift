@@ -159,14 +159,17 @@ struct PendingMessageRow: View {
         }
     }
     private var deliveryVisual: UserMessageDeliveryVisual {
-        switch pending.delivery {
+        if chat.session.dispatchFailure(pending) != nil { return .failed }
+        if chat.session.isDispatching(pending) { return .sending }
+        return switch pending.delivery {
         case .sending: .sending
         case .accepted, .confirmed, .queued, .uncertain: .sent
         case .rejected: .failed
         }
     }
     private var deliveryIssue: String? {
-        switch pending.delivery {
+        if let error = chat.session.dispatchFailure(pending) { return error.message }
+        return switch pending.delivery {
         case let .rejected(error): error.message
         default: nil
         }

@@ -30,6 +30,11 @@ export type QueueStateView = {
 /** How the composer delivers a message. */
 export type MessageDelivery = "send" | "queue" | "interrupt" | "steer"
 
+export function visibleQueueItems(queue: QueueStateView | null, ordinaryMessageIds: readonly string[]): QueueItemView[] {
+  const ordinary = new Set(ordinaryMessageIds)
+  return (queue?.items ?? []).filter(item => item.status === "failed" || !ordinary.has(item.clientMessageId))
+}
+
 /** Session states in which a new message waits instead of starting a turn. */
 export const QUEUEABLE_STATUSES: ReadonlySet<string> = new Set([
   "running",

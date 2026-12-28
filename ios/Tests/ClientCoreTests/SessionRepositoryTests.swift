@@ -5,6 +5,20 @@ import Testing
 @testable import ClientCore
 
 @Suite @MainActor struct SessionRepositoryTests {
+    @Test func coldOpeningUsesTheListedTitleUntilDetailsArrive() async throws {
+        let repo = repository(transport: TestHTTPTransport())
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        #expect(model.metadata == nil)
+        #expect(model.displayTitle(fallback: "https://onetaphome.com/") == "https://onetaphome.com/")
+        #expect(model.displayTitle(fallback: "Renamed in sidebar") == "Renamed in sidebar")
+        #expect(model.displayTitle(fallback: " \n") == model.displayTitle(fallback: nil))
+        _ = try await repo.load(sessionId: "session")
+        let title = try #require(model.metadata?.title)
+        #expect(!title.isEmpty)
+        #expect(model.displayTitle(fallback: "Old sidebar title") == title)
+    }
+
     @Test func openingStartsWithFiveTurnsAndExplicitHistoryAccumulatesAgain() async throws {
         func turnItems(_ turns: Range<Int>) throws -> [[String: Any]] {
             var items: [[String: Any]] = []
@@ -215,6 +229,49 @@ import Testing
         try await eventually { realtime.recoveries.last == "seq:10" && model.runtime.isFresh }
     }
 
+    @Test func briefBackgroundVisitKeepsTheExistingConnection() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        let repo = repository(transport: http, realtime: realtime)
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel() }
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
+        repo.suspend(after: .seconds(15))
+        repo.resume()
+        #expect(model.connection == .connected)
+        #expect(model.runtime.isFresh)
+        #expect(realtime.tickets == 1)
+    }
+
+    @Test func backgroundGraceExpirationSuspendsUntilForeground() async throws {
+        let repo = repository(transport: TestHTTPTransport())
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel() }
+        try await eventually { model.connection == .connected }
+        repo.suspend(after: .milliseconds(1))
+        try await eventually { model.connection == .inactive }
+        repo.resume()
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
+    }
+
+    @Test func foregroundAfterMissedBackgroundDeadlineRestartsRecovery() async throws {
+        var clock = Date()
+        let repo = repository(transport: TestHTTPTransport(), now: { clock })
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel() }
+        try await eventually { model.connection == .connected }
+        repo.suspend(after: .seconds(15))
+        clock = clock.addingTimeInterval(20)
+        repo.resume()
+        #expect(model.connection == .reconnecting)
+        try await eventually { model.connection == .connected && model.runtime.isFresh }
+    }
+
     @Test func recoverableSocketLossUsesReconnectStatusWithoutShowingFailure() async throws {
         let http = TestHTTPTransport(); let realtime = TestRealtimeAPI()
         let repo = repository(transport: http, realtime: realtime)
@@ -320,6 +377,39 @@ import Testing
         try await eventually { repo.cached(sessionId: "session")?.cursor == "seq:4" }
         try await eventually { model.runtime.isFresh }
         #expect(http.count("snapshot") == 2)
+    }
+
+    @Test func cachedOpenDuringRequiredSnapshotDoesNotPoisonRecoveryTask() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI(), gate = TestGate()
+        let repo = repository(transport: http, realtime: realtime)
+        defer { gate.release(); repo.reset() }
+        _ = try await repo.load(sessionId: "session")
+        var snapshotRequests = 0
+        http.respond = { call in
+            if call.path.hasSuffix("snapshot") {
+                snapshotRequests += 1
+                if snapshotRequests == 1 { await gate.wait() }
+                var object = try fixtureObject("snapshot")
+                object["eventCursor"] = "seq:20"
+                return try JSONSerialization.data(withJSONObject: object)
+            }
+            return try http.defaultResponse(call)
+        }
+        realtime.onRecover = {
+            V2EventRecoveryResponse(events: [], nextCursor: "seq:20",
+                snapshotRequired: realtime.recoveries.last != "seq:20", serverTime: "")
+        }
+        let model = repo.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel() }
+        try await eventually { snapshotRequests == 1 }
+        // Opening the already-cached view advances readVersion while recovery
+        // is still fetching the mandatory replacement snapshot.
+        _ = try await repo.open(sessionId: "session")
+        gate.release()
+        try await eventually { snapshotRequests >= 2 && model.runtime.isFresh }
+        #expect(repo.cached(sessionId: "session")?.cursor == "seq:20")
+        #expect(model.connection == .connected)
     }
 
     @Test func pendingSendTimeoutKeepsDraftAndDoesNotReplayThenEchoConfirms() async throws {

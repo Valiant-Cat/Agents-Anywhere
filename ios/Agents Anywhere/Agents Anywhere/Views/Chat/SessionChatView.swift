@@ -5,6 +5,7 @@ struct SessionChatView: View, Equatable {
     @StateObject private var storage: StableViewModel<SessionChatModel>
     private var model: SessionChatModel { storage.value }
     private let sessionIdentity: V2SessionModel
+    let fallbackTitle: String?
     let deviceName: String?
     let onMenu: () -> Void
     @State private var sheet: SessionSheet?
@@ -29,7 +30,7 @@ struct SessionChatView: View, Equatable {
     @ScaledMetric(relativeTo: .body) private var bodyLineHeight: CGFloat = 22
     @ScaledMetric(relativeTo: .footnote) private var takeoverPillHeight: CGFloat = 32
 
-    init(session: V2SessionModel, services: V2ClientServices, deviceName: String?,
+    init(session: V2SessionModel, services: V2ClientServices, fallbackTitle: String? = nil, deviceName: String?,
          onMenu: @escaping () -> Void) {
         _storage = StateObject(wrappedValue: StableViewModel {
             let chat = SessionChatModel(session: session, repository: services.sessionRepository, attachments: services.attachments,
@@ -41,6 +42,7 @@ struct SessionChatView: View, Equatable {
             return chat
         })
         sessionIdentity = session
+        self.fallbackTitle = fallbackTitle
         self.deviceName = deviceName
         fileService = services.workspaceFiles; detailService = services.sessionDetail
         self.onMenu = onMenu
@@ -51,7 +53,8 @@ struct SessionChatView: View, Equatable {
     // Sidebar motion changes the containing card, not the session. Observable
     // model changes and real size/environment changes still update this subtree.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.sessionIdentity === rhs.sessionIdentity && lhs.deviceName == rhs.deviceName
+        lhs.sessionIdentity === rhs.sessionIdentity && lhs.fallbackTitle == rhs.fallbackTitle
+            && lhs.deviceName == rhs.deviceName
     }
     var body: some View {
         GeometryReader { geometry in
@@ -120,7 +123,7 @@ struct SessionChatView: View, Equatable {
                 }.padding(.top, 8)
             }
         }
-        .modifier(ChatPageToolbar(title: session.metadata?.title ?? String(localized: "会话"),
+        .modifier(ChatPageToolbar(title: session.displayTitle(fallback: fallbackTitle),
             subtitle: [session.metadata?.runtimeName ?? session.metadata?.runtime ?? String(localized: "Agent"),
                 deviceName ?? session.metadata?.connectorId].compactMap { $0 }.joined(separator: " · "),
             status: model.headerStatus, alignsTitleLeading: true, onMenu: onMenu))

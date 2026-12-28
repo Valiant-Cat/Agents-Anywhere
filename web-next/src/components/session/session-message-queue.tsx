@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import type { SessionQueueController } from "@/features/message-queue/use-session-queue"
-import { queueItemEditable, queuePause, type QueueItemView } from "@/features/message-queue/queue-model"
+import { queueItemEditable, queuePause, visibleQueueItems, type QueueItemView } from "@/features/message-queue/queue-model"
 
 const COLLAPSED_ITEMS = 2
 
@@ -18,17 +18,19 @@ export function SessionMessageQueue({
   runtimeStatus,
   canControl,
   canInterrupt,
+  ordinaryMessageIds = [],
 }: {
   controller: SessionQueueController
   runtimeStatus: string | null | undefined
   canControl: boolean
   canInterrupt: boolean
+  ordinaryMessageIds?: string[]
 }) {
   const t = useTranslations("dashboard.session")
   const queue = controller.queue
   const [expanded, setExpanded] = React.useState(false)
   const [editing, setEditing] = React.useState<{ id: string; text: string } | null>(null)
-  const items = queue?.items ?? []
+  const items = visibleQueueItems(queue, ordinaryMessageIds)
   if (items.length === 0) return null
   const pause = queuePause(runtimeStatus, queue)
   const shown = expanded ? items : items.slice(0, COLLAPSED_ITEMS)

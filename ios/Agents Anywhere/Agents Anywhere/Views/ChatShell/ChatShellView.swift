@@ -246,8 +246,10 @@ struct ChatShellView: View {
         } else if let services = appState.nativeChatServices {
             if case let .session(id) = selection {
                 let session = services.sessionRepository.session(id: id)
-                let connectorID = session.metadata?.connectorId ?? appState.sessions.first { $0.id == id }?.connectorId
+                let listedSession = appState.sessions.first { $0.id == id }
+                let connectorID = session.metadata?.connectorId ?? listedSession?.connectorId
                 SessionChatView(session: session, services: services,
+                    fallbackTitle: listedSession?.title,
                     deviceName: appState.connectors.first { $0.id == connectorID }?.name,
                     onMenu: toggleSidebar)
                     .equatable()

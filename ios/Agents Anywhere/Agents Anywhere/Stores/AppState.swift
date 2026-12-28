@@ -59,6 +59,9 @@ final class AppState {
     /// this copy instead of performing a Security framework round trip each time.
     @ObservationIgnored private var cachedToken: String?
     @ObservationIgnored private var isInBackground = false
+    #if os(iOS)
+    @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    #endif
     @ObservationIgnored private var visibleSessionID: V2SessionID?
 
     init() {
@@ -660,6 +663,9 @@ final class AppState {
 
     /// Deletes the persisted access token before clearing all authenticated in-memory state.
     func signOutAndDeleteCredentials(showSignedOutRoute: Bool = true) throws {
+        #if os(iOS)
+        endBackgroundTask()
+        #endif
         dashboardUpdatesTask?.cancel()
         dashboardUpdatesTask = nil
         try keychain.delete(account: tokenAccount)
@@ -755,21 +761,50 @@ final class AppState {
     func sessionModel(id: V2SessionID) -> V2SessionModel? { sessionRepository?.session(id: id) }
 
     func setAppInBackground(_ background: Bool) {
+        guard isInBackground != background else { return }
         isInBackground = background
         cachedServices?.sessionReads.setActive(!background)
         cachedServices?.agentSetup.setActive(!background)
         if background {
+            #if os(iOS)
+            backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Finish session synchronization") { [weak self] in
+                self?.cachedServices?.sessionRepository.suspend()
+                self?.endBackgroundTask()
+            }
+            #endif
             accountSyncID = UUID(); accountSyncTask?.cancel(); accountSyncTask = nil; isRetryingServerConnection = false
             if let services = cachedServices { Task { await services.flushCache() } }
             dashboardUpdatesTask?.cancel()
             dashboardUpdatesTask = nil
+            #if os(iOS)
+            if backgroundTaskID == .invalid {
+                cachedServices?.sessionRepository.suspend()
+            } else if let services = cachedServices {
+                services.sessionRepository.suspend(after: .seconds(15)) { [weak self] in
+                    self?.endBackgroundTask()
+                }
+            } else { endBackgroundTask() }
+            #else
             cachedServices?.sessionRepository.suspend()
+            #endif
         } else {
             cachedServices?.sessionRepository.resume()
+            #if os(iOS)
+            endBackgroundTask()
+            #endif
             startDashboardUpdates()
             beginAccountSynchronization()
         }
     }
+
+    #if os(iOS)
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        let taskID = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
+    }
+    #endif
 
     private func makeV2Services() -> V2ClientServices? {
         guard

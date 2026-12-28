@@ -423,6 +423,23 @@ function SessionDetailVisit({
   // Like goals: a session that is still being created has no queue yet.
   const queueUsable = Boolean(session && !isLocalOptimisticSession && capabilityIsUsable(effectiveCapabilities, CAPABILITY.queue, sessionRuntimeScope))
   const messageQueue = useSessionQueue(token, sessionId, queueUsable)
+  const admittedMessages = React.useRef(new Set<string>())
+  React.useEffect(() => { admittedMessages.current.clear() }, [sessionId, token])
+  React.useEffect(() => {
+    if (!messageQueue.queue) return
+    const queued = new Set(messageQueue.queue.items.map(item => item.clientMessageId))
+    const delivered = [...admittedMessages.current].filter(id => !queued.has(id))
+    if (!delivered.length) return
+    for (const id of delivered) {
+      admittedMessages.current.delete(id)
+      markOptimisticMessageDelivery(id, "sent")
+    }
+    setState(current => current ? {
+      ...current,
+      items: current.items.map(item => delivered.includes(timelineClientMessageId(item) ?? "")
+        ? markOptimisticItemDelivery(item, "sent") : item),
+    } : current)
+  }, [messageQueue.queue, setState])
   const goals = useSessionGoal(token, sessionId, Boolean(session?.takeover && !session.archived && session.connectorStatus === "online" && capabilityIsUsable(effectiveCapabilities,"session.goal",sessionRuntimeScope)), !isLocalOptimisticSession)
   const commandSessionId = session?.id === sessionId ? sessionId : null
   const commandCapability = session ? findCapability(effectiveCapabilities, CAPABILITY.commands, sessionRuntimeScope) : null
@@ -809,7 +826,7 @@ function SessionDetailVisit({
     const persistBeforeDispatch = delivery === "send" && queueUsable && !messageText.startsWith("/") &&
       queueMetadata && typeof queueMetadata === "object" && "persistBeforeDispatch" in queueMetadata &&
       queueMetadata.persistBeforeDispatch === true
-    if (delivery === "queue" || delivery === "interrupt" || persistBeforeDispatch) {
+    if (delivery === "queue" || delivery === "interrupt") {
       // The server keeps the message until the session can take it; the
       // queue panel shows it, and the timeline gets it once it is sent.
       setSending(true)
@@ -886,10 +903,17 @@ function SessionDetailVisit({
         updateDelivery("sent")
         return true
       }
-      await dashboardApi.sendSessionMessage(token, session.id, messageText, {
+      const response = await dashboardApi.sendSessionMessage(token, session.id, messageText, {
         attachments: uploadedAttachments.map((attachment) => ({ fileId: attachment.fileId })),
         clientMessageId,
+        ...(persistBeforeDispatch ? { queue: "auto" as const } : {}),
       })
+      const queued = queuedDelivery(response?.result)
+      if (queued) {
+        admittedMessages.current.add(clientMessageId)
+        messageQueue.ingest(queued)
+        return true
+      }
       updateDelivery("sent")
       return true
     } catch (err) {
@@ -1505,6 +1529,7 @@ function SessionDetailVisit({
           <GoalPanel goals={goals}/>
           <SessionMessageQueue
             controller={messageQueue}
+            ordinaryMessageIds={(state?.items ?? []).filter(isOptimisticTimelineItem).map(timelineClientMessageId).filter((id): id is string => id !== null)}
             runtimeStatus={runtimeState?.status ?? session.status}
             canControl={Boolean(session.takeover && !session.archived && session.connectorStatus === "online")}
             canInterrupt={capabilityIsUsable(effectiveCapabilities, CAPABILITY.interrupt, sessionRuntimeScope)}

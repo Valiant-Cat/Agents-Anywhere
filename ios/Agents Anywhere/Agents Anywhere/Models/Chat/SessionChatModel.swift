@@ -103,6 +103,7 @@ final class SessionChatModel {
     /// state; accepted bubbles look sent and let this indicator carry the wait.
     var showsAssistantTypingIndicator: Bool {
         guard !session.isLocalCreation, !session.hasNewerItems, connectorOnline,
+              !session.pendingMessages.contains(where: { session.isDispatching($0) || session.dispatchFailure($0) != nil }),
               session.connection == .connected, session.runtime.isFresh,
               !session.pendingMessages.contains(where: { pending in
                   switch pending.delivery {
