@@ -5,6 +5,7 @@ import errno
 import hashlib
 import importlib
 import inspect
+import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -94,6 +95,7 @@ from connector.runtimes.codex.sdk.shapes import (
     turn_action_result,
     turn_ref,
 )
+from connector.runtimes.codex.sdk.shared_transport import shared_control_socket
 from connector.runtimes.model_gateway import ModelGateway, model_gateway_from_config
 
 CodexApprovalSettings = tuple[AskForApproval | None, ApprovalsReviewer | None]
@@ -103,7 +105,7 @@ CODEX_SDK_APPROVAL_REQUEST_METHODS = {
     "item/permissions/requestApproval",
 }
 CODEX_SDK_INPUT_REQUEST_METHODS = {CODEX_REQUEST_USER_INPUT}
-CODEX_THREAD_TURNS_PAGE_SIZE = 100
+CODEX_THREAD_TURNS_PAGE_SIZE = 5
 ReadResultT = TypeVar("ReadResultT")
 
 
@@ -168,6 +170,12 @@ class CodexSdkClient:
         client_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._client = client
+        native = getattr(getattr(client, "_client", None), "_sync", client)
+        launch_args = getattr(getattr(native, "config", None), "launch_args_override", ())
+        self.uses_shared_app_server = bool(
+            launch_args
+            and "connector.runtimes.codex.sdk.shared_transport" in launch_args
+        )
         self._sdk = sdk
         self._model_gateway = model_gateway
         self._client_factory = client_factory
@@ -1471,8 +1479,14 @@ class CodexSdkClient:
 
 def sdk_client_from_config(config: RuntimeConfig) -> CodexRuntimeClient:
     sdk = _load_codex_sdk()
+    async_codex = getattr(sdk, "AsyncCodex", None)
+    # Pin the transport for recovery too: a temporarily missing shared socket
+    # must never silently spawn a competing private writer.
+    sdk_config = _sdk_config(sdk, config) if callable(async_codex) else None
 
     def create_client() -> Any:
+        if callable(async_codex):
+            return async_codex(sdk_config)
         return _create_sdk_client(sdk, config)
 
     client = create_client()
@@ -1572,7 +1586,23 @@ def _sdk_config(sdk: Any, config: RuntimeConfig) -> Any:
         binary_selection.login_shell,
     )
     launch_options: dict[str, Any] = {}
-    if binary_selection.codex_bin is not None:
+    shared_socket = shared_control_socket(
+        str(runtime_environment.get("CODEX_HOME") or ""),
+        ipc_enabled=values.get("ipcEnabled", True) is not False,
+        private_runtime=(
+            bool(environment_overrides)
+            or model_gateway_from_config(values.get("modelGateway")) is not None
+        ),
+    ) if runtime_environment.get("CODEX_HOME") else None
+    if shared_socket is not None:
+        launch_options["launch_args_override"] = (
+            sys.executable,
+            "-m",
+            "connector.runtimes.codex.sdk.shared_transport",
+            str(shared_socket),
+        )
+        logger.info("codex sdk attaching shared app-server socket={}", shared_socket)
+    elif binary_selection.codex_bin is not None:
         command = codex_launch_command(
             binary_selection.codex_bin,
             ["app-server", "--listen", "stdio://"],
@@ -1727,6 +1757,7 @@ def codex_thread_resume_params(
         ),
         sandbox=codex_thread_sandbox_mode(request.sandbox),
         threadId=request.thread_id,
+        excludeTurns=True,
     )
 
 

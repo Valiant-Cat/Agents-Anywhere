@@ -360,7 +360,7 @@ async def _test_codex_sdk_lists_paginated_thread_turns_in_chronological_order() 
             "thread/turns/list",
             {
                 "threadId": "thread_1",
-                "limit": 100,
+                "limit": 5,
                 "sortDirection": "desc",
                 "itemsView": "full",
             },
@@ -369,7 +369,7 @@ async def _test_codex_sdk_lists_paginated_thread_turns_in_chronological_order() 
             "thread/turns/list",
             {
                 "threadId": "thread_1",
-                "limit": 100,
+                "limit": 5,
                 "sortDirection": "desc",
                 "itemsView": "full",
                 "cursor": "older",

@@ -20,6 +20,14 @@ export function userMessageDelivery(item: TimelineItem): LocalMessageDelivery | 
   return delivery === "sent" || delivery === "uncertain" ? delivery : "sending"
 }
 
+export function shouldShowRuntimePending(items: TimelineItem[]): boolean {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const delivery = userMessageDelivery(items[index]!)
+    if (delivery !== null) return delivery === "sent"
+  }
+  return true
+}
+
 export function markOptimisticItemDelivery(item: TimelineItem, delivery: "sent" | "uncertain"): TimelineItem {
   if (!isOptimisticTimelineItem(item) || item.status === "failed") return item
   // 已获得的接收回执不能被较晚的超时降级。

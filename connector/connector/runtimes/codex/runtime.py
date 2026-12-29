@@ -226,7 +226,10 @@ class CodexRuntime(AgentRuntime):
           them into session meta, state and notices
         """
 
-        if not self.ipc_enabled:
+        if (
+            not self.ipc_enabled
+            or getattr(self.client, "uses_shared_app_server", False) is True
+        ):
             return
         codex_home = self.config.values.get("codexHome")
         if self.ipc is None:
@@ -366,6 +369,10 @@ class CodexRuntime(AgentRuntime):
         over first (``_ipc_handoff_locked_thread``).
         """
 
+        # A shared app-server arbitrates all writers itself. Do not redirect
+        # its requests through the obsolete desktop owner/follower router.
+        if getattr(self.client, "uses_shared_app_server", False) is True:
+            return _CodexIpcWriteRoute(kind="local")
         thread = self._ipc_attached_thread(session_id, external_session_id)
         if thread is not None and self.safe_ipc_write_routing:
             lock_probe = getattr(self.ipc_service, "thread_is_held", None)
@@ -1184,6 +1191,18 @@ class CodexRuntime(AgentRuntime):
         even when the preflight probe said the thread was free.
         """
 
+        if getattr(self.client, "uses_shared_app_server", False) is True:
+            return _CodexIpcWriteRoute(
+                kind="blocked",
+                code="codex_shared_server_migration_required",
+                status="unreachable",
+                message=(
+                    "Another process still owns this session outside the shared app-server. "
+                    "If Codex Desktop owns it, finish active tasks and restart Codex Desktop "
+                    "once to use the configured shared server. Both apps can remain open afterwards. "
+                    "This message was not sent."
+                ),
+            )
         thread_id = external_session_id
         if thread_id is None:
             state = self._session_states.get(session_id)

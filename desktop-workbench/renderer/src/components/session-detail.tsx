@@ -78,6 +78,7 @@ import { queuedDelivery, type MessageDelivery } from "@/features/message-queue/q
 import {
   buildOptimisticUserMessage,
   isOptimisticTimelineItem,
+  shouldShowRuntimePending,
   markOptimisticItemFailed,
   markOptimisticItemDelivery,
   mergeTimelineItems,
@@ -1486,7 +1487,8 @@ function SessionDetailVisit({
             {detachedNotifications.map((notice) => (
               <NotificationCard key={notice.noticeId} notice={notice} />
             ))}
-            {!creationFailed && (runtimeStatus === "waiting" || runtimeStatus === "pending" || runtimeStatus === "running") ? (
+            {!creationFailed && (runtimeStatus === "running" ||
+              ((runtimeStatus === "waiting" || runtimeStatus === "pending") && shouldShowRuntimePending(state?.items ?? []))) ? (
               <div className={cn(
                 "items-center gap-2 text-sm text-muted-foreground",
                 runtimeStatus === "running" ? "flex" : "hidden md:flex",

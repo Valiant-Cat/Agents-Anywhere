@@ -110,8 +110,6 @@ SESSION_SOURCE_ERROR_CODES = {
 }
 
 _CODEX_WRITE_ROUTE_REFUSALS = {
-    "codex_ipc_no_client_found",
-    "codex_ipc_owner_unreachable",
     "codex_ipc_unavailable",
 }
 

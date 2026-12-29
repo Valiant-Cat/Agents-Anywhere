@@ -39,6 +39,7 @@ from connector.runtimes.codex.notifications.notices import CodexNoticeHandler
 from connector.runtimes.codex.sdk.runtime_client import (
     CodexRuntimeClient,
     CodexThreadReadResult,
+    CodexThreadTurnsResult,
 )
 from connector.runtimes.codex.sessions.history_index import (
     NativeThreadActivity,
@@ -399,7 +400,7 @@ class CodexSessionReader:
         seen = set()
         while True:
             try:
-                page = await page_reader(external_session_id, cursor=cursor, limit=20)
+                page = await page_reader(external_session_id, cursor=cursor, limit=5)
             except RuntimeInvalidRequestError:
                 return None
             page_ids = [turn.get("id") for turn in page.turns]
@@ -606,7 +607,15 @@ class CodexSessionReader:
                 observed = await asyncer.asyncify(_thread_mapping)(result.thread)
                 self._observed_threads.setdefault(external_session_id, observed)
             try:
-                turns_result = await list_thread_turns(external_session_id)
+                if limit is not None and callable(getattr(self.client, "list_thread_turns_page", None)):
+                    page = await self.client.list_thread_turns_page(
+                        external_session_id, limit=5
+                    )
+                    turns_result = CodexThreadTurnsResult(
+                        turns=tuple(reversed(page.turns))
+                    )
+                else:
+                    turns_result = await list_thread_turns(external_session_id)
             except RuntimeInvalidRequestError:
                 native_result = await self._native_thread_read_result(result)
                 if native_result is not None:
@@ -762,8 +771,9 @@ class CodexSessionReader:
             await self.get_session_snapshot(
                 session_id=session_id,
                 external_session_id=external_session_id,
-                limit=None,
+                limit=100,
             )
+            self._async_notice_threads.add(external_session_id)
         except RuntimeInvalidRequestError as exc:
             logger.debug(
                 "codex async input notice refresh skipped thread_id={} error={}",

@@ -135,6 +135,36 @@ atomic file transactions and legacy migration.
 
 ## Runtime Discovery
 
+### Shared Codex Desktop Server (macOS)
+
+Recent Codex Desktop builds can use a shared local app-server instead of the
+older desktop IPC protocol. For these builds, run
+`bash scripts/enable-codex-shared-server.sh` from the repository root, finish
+active tasks, then restart **both** Codex Desktop and Agents Anywhere once.
+The setup never stops the currently running Codex process. Starting a daemon
+alone does not transfer threads held by an existing private desktop process.
+
+When `$CODEX_HOME/app-server-control/app-server-control.sock` exists, the
+Connector attaches to that server over its local WebSocket control socket.
+Codex Desktop must also have started with
+`CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`; both clients then operate the same thread
+without taking a second writer lock. Closing the Connector only closes its
+bridge, not the shared server. A stale or unreachable socket fails closed:
+messages are not replayed into a separate private server.
+
+This mode requires `ipcEnabled=true` and is not selected for runtimes with
+environment overrides or a model gateway, because a pre-existing daemon
+cannot honor private process configuration. The desktop environment setting
+lasts for the current macOS login session; run the setup again after logout.
+Disable future desktop attachment with
+`launchctl unsetenv CODEX_APP_SERVER_USE_LOCAL_DAEMON`. Do not stop the daemon
+while either client has active work.
+
+The opt-in test `CODEX_SHARED_TEST_BIN=/path/to/codex .venv/bin/pytest -s
+tests/test_codex_shared_transport_live.py` (from `connector/`) starts an
+isolated shared server, creates and archives a test thread, and performs
+two real model requests. It does not change the desktop's current connection.
+
 The default providers are Codex, Claude and DSH. The connector reports attached runtime
 capabilities to the server. Codex is discovered through the official
 `openai-codex` SDK package for sessions the connector starts itself. In addition,

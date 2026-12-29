@@ -158,9 +158,7 @@ def test_idle_codex_explicit_direct_modes_send_directly(tmp_path, mode):
     assert [params["content"] for params in _sent(fake_rpc)] == ["hello"]
 
 
-@pytest.mark.parametrize("code", [
-    "codex_ipc_no_client_found", "codex_ipc_owner_unreachable", "codex_ipc_unavailable",
-])
+@pytest.mark.parametrize("code", ["codex_ipc_unavailable"])
 def test_definite_pre_send_refusal_waits_then_retries_same_message(tmp_path, code):
     client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
     original = fake_rpc.request
@@ -186,6 +184,8 @@ def test_definite_pre_send_refusal_waits_then_retries_same_message(tmp_path, cod
 
 
 @pytest.mark.parametrize("response, code", [
+    ({"code": "codex_ipc_no_client_found", "executionState": "rejected"}, "codex_ipc_no_client_found"),
+    ({"code": "codex_ipc_owner_unreachable", "executionState": "rejected"}, "codex_ipc_owner_unreachable"),
     ({"code": "codex_ipc_unavailable"}, "codex_ipc_unavailable"),
     ({"code": "codex_ipc_start_turn_outcome_unknown", "executionState": "unknown"}, "codex_ipc_start_turn_outcome_unknown"),
     (TimeoutError(), "message_outcome_unknown"),

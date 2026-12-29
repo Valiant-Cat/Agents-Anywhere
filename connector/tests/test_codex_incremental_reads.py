@@ -108,13 +108,30 @@ async def prepare(runtime):
     return await runtime.prepare_session_timeline_sync(session.session_id, "thread_1")
 
 
+def test_bounded_snapshot_reads_only_latest_five_turns(tmp_path):
+    async def run():
+        client = NativeHistory(tmp_path / "native")
+        client.list_thread_turns = AsyncMock(
+            side_effect=AssertionError("Bounded reads must not hydrate full history")
+        )
+        runtime, _host, _store = boot(tmp_path / "checkpoint.json", client)
+        snapshot = await runtime.get_session_snapshot("session", "thread_1", limit=100)
+        assert len(snapshot.items) == 5
+        assert client.pages == [None]
+        assert [item.content["text"] for item in snapshot.items] == [
+            f"answer {n}" for n in range(235, 240)
+        ]
+        client.list_thread_turns.assert_not_awaited()
+    asyncio.run(run())
+
+
 def test_restart_reads_zero_history_and_append_reads_one_page_with_retry(tmp_path):
     async def run():
         client = NativeHistory(tmp_path / "native")
         runtime, _host, store = boot(tmp_path / "checkpoint.json", client)
         initial = await prepare(runtime)
         assert len(initial.snapshot.items) == 240
-        assert len(client.pages) == 12
+        assert len(client.pages) == 48
         await initial.commit()
         store.flush()
         runtime, _host, store = boot(tmp_path / "checkpoint.json", client)
