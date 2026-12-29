@@ -103,6 +103,39 @@ import Testing
         #expect(chat.isOpeningReady && chat.headerStatus == nil && http.count("snapshot") == 0)
         await store.close(removing: true)
     }
+    @Test func restoredHistoryWindowFetchesLatestAfterEventRecovery() async throws {
+        let url = location(); defer { try? FileManager.default.removeItem(at: url) }
+        let store = V2LocalStore(directory: url)
+        let first = repo(TestHTTPTransport(), local: store)
+        var data = try await first.load(sessionId: "session")
+        data.hasNewerItems = true
+        await store.saveSession(V2SessionArchive(data: data, model: first.session(id: "session")))
+        first.reset()
+
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        http.respond = { call in
+            if call.path.hasSuffix("timeline") {
+                #expect(call.query.contains { $0.name == "mode" && $0.value == "latest" })
+                #expect(call.query.contains { $0.name == "turnLimit" && $0.value == "5" })
+                return try JSONSerialization.data(withJSONObject: [
+                    "sessionId": "session",
+                    "items": [itemObject(id: "latest-reply", order: 20, text: "Latest reply")],
+                    "nextSeq": 20, "hasMore": true
+                ])
+            }
+            return try http.defaultResponse(call)
+        }
+        let restored = repo(http, local: store, realtime: realtime)
+        let model = restored.session(id: "session")
+        let connection = Task { await model.connect() }
+        defer { connection.cancel(); restored.reset() }
+        try await eventually { model.runtime.isFresh }
+        #expect(http.count("timeline") == 1 && http.count("snapshot") == 0)
+        #expect(restored.cached(sessionId: "session")?.items.last?.id == "latest-reply")
+        #expect(restored.cached(sessionId: "session")?.hasNewerItems == false)
+        await store.close(removing: true)
+    }
+
     @Test func openingLargeDiskCacheOfflineStillStartsWithFiveTurns() async throws {
         let url = location(); defer { try? FileManager.default.removeItem(at: url) }
         let store = V2LocalStore(directory: url)

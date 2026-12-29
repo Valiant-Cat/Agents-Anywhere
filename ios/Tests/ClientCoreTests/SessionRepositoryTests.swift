@@ -459,6 +459,57 @@ import Testing
         #expect(model.draft == "Next thought")
     }
 
+    @Test func transientLiveReadFailureKeepsSocketAndRetriesWithoutEnablingControls() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI(), gate = TestGate()
+        var failState = true
+        http.respond = { call in
+            if call.path.hasSuffix("/state") {
+                if failState { throw HTTPError.server(statusCode: 503, message: "Runtime unavailable") }
+                await gate.wait()
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http, realtime: realtime)
+        defer { gate.release(); repo.reset() }
+        let model = repo.session(id: "session")
+        let task = Task { await model.connect() }
+        defer { task.cancel() }
+        try await eventually { model.failure?.message == "Runtime unavailable" }
+        #expect(model.connection == .connected)
+        #expect(!model.canSend)
+        #expect(!model.runtime.isFresh)
+        failState = false
+        realtime.yield(try event("timeline.item_created", seq: 11,
+            payload: ["item": itemObject(id: "during-retry", order: 2, seq: 11)]))
+        try await eventually { model.timeline.count == 2 && http.count("state") >= 2 }
+        #expect(realtime.tickets == 1)
+        gate.release()
+        try await eventually { model.runtime.isFresh && model.canSend }
+        #expect(model.failure == nil)
+        #expect(realtime.tickets == 1)
+    }
+
+    @Test func liveRecoveryAuthenticationFailureStopsWithoutOpeningAnotherSocket() async throws {
+        let http = TestHTTPTransport(), realtime = TestRealtimeAPI()
+        var reads = 0
+        http.respond = { call in
+            if call.path.hasSuffix("/state") {
+                reads += 1
+                if reads == 1 { throw HTTPError.server(statusCode: 503, message: "Retry") }
+                throw HTTPError.server(statusCode: 401, message: "Expired")
+            }
+            return try http.defaultResponse(call)
+        }
+        let repo = repository(transport: http, realtime: realtime)
+        defer { repo.reset() }
+        let model = repo.session(id: "session")
+        let task = Task { await model.connect() }
+        defer { task.cancel() }
+        try await eventually { model.connection == .failed("Expired") }
+        #expect(!model.canSend)
+        #expect(realtime.tickets == 1)
+    }
+
     @Test func liveReadFailureNeverEnablesControlsAndAuthFailureStopsReconnect() async throws {
         let http = TestHTTPTransport(); let realtime = TestRealtimeAPI()
         http.respond = { call in

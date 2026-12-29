@@ -177,6 +177,7 @@ final class V2SessionRepository {
         var projection = saved.archive.projection(items: saved.items, maximumItems: policy.maximumTimelineItems)
         projection.limitToLatestTurns(V2TimelinePaging.defaultTurns)
         entry.projection = projection
+        entry.needsLatestRecovery = projection.data.hasNewerItems
         entry.model.restoreLocal(saved.archive)
         emit(entry, persist: false)
     }
@@ -732,6 +733,15 @@ final class V2SessionRepository {
                 }
                 entry.projection?.advanceCursor(recovery.nextCursor)
             }
+            // A restored history window can filter newer recovery events while
+            // still advancing its cursor. Fetch the latest window before treating
+            // that cursor as a fully recovered conversation.
+            if entry.needsLatestRecovery && entry.projection?.data.hasNewerItems == true {
+                _ = try await loadLatest(sessionId: entry.id)
+                try requireCurrent(entry)
+                guard entry.connectionID == version else { throw CacheError.invalidated }
+            }
+            entry.needsLatestRecovery = false
             entry.model.reconcileRestoredPendingMessages(against: entry.projection?.data.items ?? [])
             entry.projection?.markStale()
             invalidateCatalogs(entry)
@@ -748,14 +758,52 @@ final class V2SessionRepository {
                 } catch {
                     try requireCurrent(entry)
                     guard entry.connectionID == version else { throw CacheError.invalidated }
-                    entry.error = V2ClientFailure(error)
-                    throw error
+                    let failure = V2ClientFailure(error)
+                    entry.error = failure
+                    // Runtime reads can fail while the event socket is healthy.
+                    // Keep receiving messages and retry only the stale live facts.
+                    guard failure.permitsAutomaticReconnect else { throw error }
+                    scheduleLiveRecovery(entry)
                 }
             }
             emit(entry)
         }
         entry.recoveryTask = task
         return try await task.value
+    }
+
+    private func scheduleLiveRecovery(_ entry: Entry) {
+        guard entry.liveRecoveryTask == nil else { return }
+        let version = entry.connectionID
+        entry.liveRecoveryTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if entry.connectionID == version { entry.liveRecoveryTask = nil }
+            }
+            var attempt = 0
+            while self.isCurrent(entry), entry.connectionID == version, !Task.isCancelled {
+                do {
+                    try await self.sleep(.seconds(min(1 << min(attempt, 4), 15)))
+                    try self.requireCurrent(entry)
+                    guard entry.connectionID == version, entry.connection == .connected else { return }
+                    try await self.reconcile(entry)
+                    if entry.projection?.data.liveStateIsFresh == true
+                        || entry.projection?.data.session.connectorStatus != .online { return }
+                    attempt += 1
+                } catch {
+                    guard self.isCurrent(entry), entry.connectionID == version, !Task.isCancelled else { return }
+                    let failure = V2ClientFailure(error)
+                    entry.error = failure
+                    if !failure.permitsAutomaticReconnect {
+                        self.stop(entry)
+                        entry.connection = .failed(failure.message)
+                        self.emit(entry, persist: false)
+                        return
+                    }
+                    attempt += 1
+                }
+            }
+        }
     }
 
     private func entry(for id: V2SessionID) -> Entry {
@@ -824,6 +872,8 @@ final class V2SessionRepository {
         entry.connectionTask = nil
         entry.recoveryTask?.cancel()
         entry.recoveryTask = nil
+        entry.liveRecoveryTask?.cancel()
+        entry.liveRecoveryTask = nil
         entry.connection = .inactive
         entry.projection?.markStale()
         invalidateCatalogs(entry)
@@ -857,6 +907,7 @@ private final class Entry {
     let id: V2SessionID
     let model: V2SessionModel
     var needsSnapshot = false
+    var needsLatestRecovery = false
     var hasReadLocal = false
     var isDirty = false
     var emitScheduled = false
@@ -876,6 +927,7 @@ private final class Entry {
     var historyTask: Task<V2SessionData, Error>?
     var catalogTask: Task<V2SessionCatalogs, Error>?
     var recoveryTask: Task<Void, Error>?
+    var liveRecoveryTask: Task<Void, Never>?
     var connectionTask: Task<Void, Never>?
     var catalogs: V2SessionCatalogs?
     var catalogScopes: Set<String>?
