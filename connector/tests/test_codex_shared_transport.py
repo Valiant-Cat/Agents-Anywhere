@@ -7,15 +7,18 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from connector.runtimes.codex.runtime import CodexRuntime
 from connector.runtimes.codex.sdk import client as sdk_client
-from connector.runtimes.codex.sdk.client import CodexSdkClient
-from connector.runtimes.codex.sdk.shared_transport import shared_control_socket
-from connector.runtimes.codex.sdk.client import codex_thread_resume_params
+from connector.runtimes.codex.sdk.client import (
+    CodexSdkClient,
+    codex_thread_resume_params,
+)
 from connector.runtimes.codex.sdk.runtime_client import CodexResumeThreadRequest
+from connector.runtimes.codex.sdk.shared_transport import shared_control_socket
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix control socket")
@@ -42,7 +45,7 @@ def test_shared_socket_requires_enabled_ipc_and_no_private_configuration():
         ) is None
 
 
-def test_shared_client_does_not_use_legacy_owner_discovery():
+def test_shared_client_uses_daemon_when_no_ipc_owner_is_attached():
     native = SimpleNamespace(
         config=SimpleNamespace(
             launch_args_override=(
@@ -54,7 +57,7 @@ def test_shared_client_does_not_use_legacy_owner_discovery():
     )
     client = CodexSdkClient(SimpleNamespace(_client=SimpleNamespace(_sync=native)))
     assert client.uses_shared_app_server
-    runtime = SimpleNamespace(client=client)
+    runtime = SimpleNamespace(client=client, _ipc_attached_thread=lambda *_: None)
     route = asyncio.run(CodexRuntime._ipc_route_for_write(runtime, "session", "thread"))
     assert route.kind == "local"
 
@@ -63,18 +66,38 @@ def test_private_client_still_uses_legacy_routing():
     assert not CodexSdkClient(SimpleNamespace()).uses_shared_app_server
 
 
+def test_shared_client_starts_existing_desktop_ipc_services():
+    ipc = SimpleNamespace(start=AsyncMock())
+    service = SimpleNamespace(start=AsyncMock())
+    runtime = SimpleNamespace(
+        ipc_enabled=True,
+        config=SimpleNamespace(values={"codexHome": "/unused"}),
+        client=SimpleNamespace(uses_shared_app_server=True),
+        ipc=ipc,
+        ipc_service=service,
+        ipc_owner=SimpleNamespace(attach=lambda: None),
+    )
+    asyncio.run(CodexRuntime._start_ipc(runtime))
+    ipc.start.assert_awaited_once()
+    service.start.assert_awaited_once()
+
+
 def test_resume_does_not_hydrate_the_entire_history():
     params = codex_thread_resume_params(CodexResumeThreadRequest(thread_id="thread"))
     assert params.model_dump(by_alias=True)["excludeTurns"] is True
 
 
-def test_shared_writer_conflict_requires_migration_not_legacy_ipc_retry():
-    runtime = SimpleNamespace(client=SimpleNamespace(uses_shared_app_server=True))
+def test_shared_writer_conflict_rejects_when_ipc_is_unavailable():
+    runtime = SimpleNamespace(
+        client=SimpleNamespace(uses_shared_app_server=True),
+        _ipc_controller=lambda: None,
+        ipc_service=None,
+    )
     route = asyncio.run(CodexRuntime._recover_after_writer_conflict(
         runtime, session_id="session", external_session_id="thread"
     ))
     assert route.kind == "blocked"
-    assert route.code == "codex_shared_server_migration_required"
+    assert route.code == "codex_ipc_owner_unreachable"
     result = CodexRuntime._ipc_blocked_operation(route, "thread")
     assert not result.ok
     assert result.result["executionState"] == "rejected"

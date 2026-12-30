@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,6 +20,7 @@ from connector.runtimes.codex.ipc import (
 )
 from connector.runtimes.codex.ipc import deeplink as ipc_deeplink
 from connector.runtimes.codex.runtime import CodexRuntime
+from connector.runtimes.codex.sdk.runtime_client import CodexWriterConflict
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Codex IPC uses Unix sockets"
@@ -134,6 +136,7 @@ class _Service:
 
 class _Client:
     client_id = "self"
+    initialized = True
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -181,6 +184,160 @@ def _runtime(follower: _Follower, client: _Client, *, held: bool = True, **kwarg
 
 # -- automatic handoff before writing ----------------------------------------------
 
+
+@pytest.mark.parametrize("ipc_error", [None, "request-timeout"])
+def test_shared_daemon_rejection_routes_to_private_desktop_owner_once(monkeypatch, ipc_error):
+    desktop = _Desktop()
+    desktop.install(monkeypatch)
+
+    async def run():
+        follower = _Follower(["no_owner", "following"])
+        ipc = _Client()
+        if ipc_error:
+            ipc.request = AsyncMock(return_value=IpcResponse(
+                request_id="r", result_type="error", error=ipc_error,
+            ))
+        runtime = _runtime(follower, ipc, safe_ipc_write_routing=True)
+        runtime.client = SimpleNamespace(uses_shared_app_server=True)
+        sdk_write = AsyncMock(side_effect=CodexWriterConflict("another writer"))
+        monkeypatch.setattr(type(runtime._turns), "start_turn", sdk_write)
+        monkeypatch.setattr(
+            "connector.runtimes.codex.ipc.control.START_TURN_CONFIRM_TIMEOUT", 0
+        )
+        result = await runtime.start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+
+        sdk_write.assert_awaited_once()
+        assert desktop.opened == [f"codex://threads/{THREAD}"]
+        if ipc_error:
+            assert result.result["executionState"] == "unknown"
+            ipc.request.assert_awaited_once()
+        else:
+            assert result.ok and result.result["transport"] == "ipc"
+            assert ipc.calls == ["thread-follower-start-turn"]
+        route = await runtime._ipc_route_for_write("sess_1", THREAD)
+        assert route.kind == "followed"
+
+    asyncio.run(run())
+
+
+def test_shared_daemon_rejection_does_not_retry_while_private_writer_is_unreachable(monkeypatch):
+    desktop = _Desktop(running=False)
+    desktop.install(monkeypatch)
+
+    async def run():
+        follower = _Follower(["no_owner"])
+        ipc = _Client()
+        runtime = _runtime(follower, ipc, safe_ipc_write_routing=True)
+        runtime.client = SimpleNamespace(uses_shared_app_server=True)
+        sdk_write = AsyncMock(side_effect=CodexWriterConflict("another writer"))
+        monkeypatch.setattr(type(runtime._turns), "start_turn", sdk_write)
+        result = await runtime.start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+
+        sdk_write.assert_awaited_once()
+        assert not result.ok and result.code == "codex_ipc_owner_unreachable"
+        assert result.result["executionState"] == "rejected"
+        assert ipc.calls == []
+        assert desktop.opened == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("outcome", ["receipt", "lost", "unsupported"])
+def test_native_queue_fallback_persists_delivery_across_restarts(monkeypatch, tmp_path, outcome):
+    from connector.core.json_kv import JsonKeyValueStore
+
+    _Desktop(running=False).install(monkeypatch)
+    sdk_write = AsyncMock(side_effect=CodexWriterConflict("another writer"))
+    enqueue = AsyncMock(
+        return_value="native-receipt" if outcome == "receipt" else None,
+        side_effect=TimeoutError if outcome == "lost" else None,
+    )
+
+    def build():
+        runtime = _runtime(
+            _Follower(["no_owner"]), _Client(), safe_ipc_write_routing=True,
+            client_message_kv=JsonKeyValueStore(tmp_path / "kv.json"),
+        )
+        runtime.client = SimpleNamespace(
+            uses_shared_app_server=True, enqueue_native_message=enqueue,
+        )
+        monkeypatch.setattr(type(runtime._turns), "start_turn", sdk_write)
+        return runtime
+
+    async def run():
+        result = await build().start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+        if outcome == "unsupported":
+            assert result.result["executionState"] == "rejected"
+        else:
+            state = "accepted" if outcome == "receipt" else "unknown"
+            assert result.result["executionState"] == state
+            replay = await build().start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+            assert replay == result
+        sdk_write.assert_awaited_once()
+        enqueue.assert_awaited_once_with(THREAD, "hi", "mobile-id")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("content,selections", [
+    ("/plan something", None),
+    ("hi", {"model": "explicit-model"}),
+    ("  ", None),
+])
+def test_native_queue_does_not_change_message_semantics(
+    monkeypatch, tmp_path, content, selections,
+):
+    from connector.core.json_kv import JsonKeyValueStore
+
+    _Desktop(running=False).install(monkeypatch)
+    runtime = _runtime(
+        _Follower(["no_owner"]), _Client(), safe_ipc_write_routing=True,
+        client_message_kv=JsonKeyValueStore(tmp_path / "kv.json"),
+    )
+    enqueue = AsyncMock()
+    runtime.client = SimpleNamespace(
+        uses_shared_app_server=True, enqueue_native_message=enqueue,
+    )
+    monkeypatch.setattr(
+        type(runtime._turns), "start_turn", AsyncMock(side_effect=CodexWriterConflict("held")),
+    )
+    result = asyncio.run(runtime.start_turn(
+        "sess_1", THREAD, content, selections, client_message_id="mobile-id",
+    ))
+    assert result.result["executionState"] == "rejected"
+    enqueue.assert_not_awaited()
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_shared_daemon_retries_disconnected_ipc_owner_only_after_unlock(monkeypatch, released):
+    async def run():
+        class VanishingOwner(_Follower):
+            async def owner_unavailable(self, thread):
+                self.thread = None
+                runtime.ipc_service.held = not released
+
+        ipc = _Client()
+        ipc.request = AsyncMock(return_value=IpcResponse(
+            request_id="gone", result_type="error", error="no-client-found",
+        ))
+        runtime = _runtime(VanishingOwner(["following"]), ipc, safe_ipc_write_routing=True)
+        runtime.client = SimpleNamespace(uses_shared_app_server=True)
+        sdk_write = AsyncMock(side_effect=[
+            CodexWriterConflict("another writer"),
+            RuntimeOperationResult(ok=True, result={"transport": "sdk"}),
+        ])
+        monkeypatch.setattr(type(runtime._turns), "start_turn", sdk_write)
+
+        result = await runtime.start_turn("sess_1", THREAD, "hi", client_message_id="mobile-id")
+
+        ipc.request.assert_awaited_once()
+        assert sdk_write.await_count == (2 if released else 1)
+        assert all(call.kwargs["client_message_id"] == "mobile-id" for call in sdk_write.await_args_list)
+        assert result.ok == released
+        if not released:
+            assert result.code == "codex_ipc_no_client_found"
+
+    asyncio.run(run())
 
 def test_start_turn_hands_locked_ownerless_thread_to_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     desktop = _Desktop()

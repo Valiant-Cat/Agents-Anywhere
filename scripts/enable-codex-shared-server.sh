@@ -17,8 +17,7 @@ fi
 "$CODEX_BIN" app-server daemon start
 /bin/launchctl setenv CODEX_APP_SERVER_USE_LOCAL_DAEMON 1
 
-echo "Shared daemon started; future Codex launches will use it."
-echo "Finish current tasks, then restart Codex Desktop and Agents Anywhere once."
-echo "This script does not close either app or move active threads."
-echo "After migration, both apps can remain open while sending messages."
+echo "Shared daemon started and requested for future Codex Desktop launches."
+echo "Codex Desktop can still choose a private app-server; the flag does not verify its connection."
+echo "Finish current tasks before restarting either app. This script neither restarts apps nor migrates threads."
 echo "To disable: launchctl unsetenv CODEX_APP_SERVER_USE_LOCAL_DAEMON"

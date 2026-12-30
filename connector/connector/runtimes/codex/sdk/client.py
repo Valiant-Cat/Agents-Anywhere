@@ -155,6 +155,10 @@ class CodexRawThreadReadResponse(BaseModel):
     thread: dict[str, Any]
 
 
+class CodexNativeQueueResponse(BaseModel):
+    queued_submission: dict[str, Any] = Field(alias="queuedSubmission")
+
+
 class CodexSdkClient:
     """Adapter from the Codex SDK client shape to the runtime client protocol.
 
@@ -627,6 +631,38 @@ class CodexSdkClient:
             self._thread_writes[request.thread_id] -= 1
             if not self._thread_writes[request.thread_id]:
                 self._thread_writes.pop(request.thread_id)
+
+    async def enqueue_native_message(
+        self, thread_id: str, content: str, client_message_id: str,
+    ) -> str | None:
+        """Submit through the shared service without resuming the thread."""
+        if not self.uses_shared_app_server or thread_id in self._planning_modes:
+            return None
+        request = await self._settings_request()
+        if request is None:
+            return None
+        try:
+            response = await request(
+                "thread/queue/add",
+                {
+                    "threadId": thread_id,
+                    "clientUserMessageId": client_message_id,
+                    "input": [{"type": "text", "text": content, "text_elements": []}],
+                },
+                response_model=CodexNativeQueueResponse,
+            )
+        except JsonRpcError as exc:
+            if codex_method_unsupported(exc):
+                return None
+            raise
+        submission = response.queued_submission
+        queue_id = submission.get("id")
+        if (
+            not isinstance(queue_id, str) or not queue_id
+            or submission.get("clientUserMessageId") != client_message_id
+        ):
+            raise RuntimeError("Codex returned an invalid native queue receipt")
+        return queue_id
 
     async def _start_turn(self, request: CodexStartTurnRequest) -> CodexTurnResult:
         if request.thread_id in self._planning_modes:

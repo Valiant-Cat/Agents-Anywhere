@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakValueDictionary
+
+from openai_codex.errors import CodexError
 
 from connector.core.json_kv import JsonKeyValueStore
 from connector.logging import logger
@@ -115,6 +118,7 @@ class CodexRuntime(AgentRuntime):
     safe_ipc_write_routing: bool = False
 
     def __post_init__(self) -> None:
+        self._native_queue_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._active_turn_ids: dict[str, str] = {}
         self._session_states = RuntimeSessionStateCache(
             "codex",
@@ -226,16 +230,16 @@ class CodexRuntime(AgentRuntime):
           them into session meta, state and notices
         """
 
-        if (
-            not self.ipc_enabled
-            or getattr(self.client, "uses_shared_app_server", False) is True
-        ):
+        if not self.ipc_enabled:
             return
+        shared = getattr(self.client, "uses_shared_app_server", False) is True
         codex_home = self.config.values.get("codexHome")
         if self.ipc is None:
             if not isinstance(codex_home, str) or not codex_home:
                 return
-            self.ipc = CodexIpcClient(codex_home=Path(codex_home))
+            # In hybrid mode a router provided by Codex/IDE can coexist with
+            # the daemon. Don't start a second router for daemon-only users.
+            self.ipc = CodexIpcClient(codex_home=Path(codex_home), allow_router=not shared)
         await self.ipc.start()
         if self.ipc_service is None and isinstance(codex_home, str) and codex_home:
             projector = CodexIpcSessionProjector(
@@ -369,10 +373,6 @@ class CodexRuntime(AgentRuntime):
         over first (``_ipc_handoff_locked_thread``).
         """
 
-        # A shared app-server arbitrates all writers itself. Do not redirect
-        # its requests through the obsolete desktop owner/follower router.
-        if getattr(self.client, "uses_shared_app_server", False) is True:
-            return _CodexIpcWriteRoute(kind="local")
         thread = self._ipc_attached_thread(session_id, external_session_id)
         if thread is not None and self.safe_ipc_write_routing:
             lock_probe = getattr(self.ipc_service, "thread_is_held", None)
@@ -384,6 +384,10 @@ class CodexRuntime(AgentRuntime):
                 return _CodexIpcWriteRoute(kind="local")
         if thread is not None:
             return _CodexIpcWriteRoute(kind="followed", thread=thread)
+        # A lock alone cannot tell us whether the shared daemon or a private
+        # app-server owns the thread. Let the daemon answer first.
+        if getattr(self.client, "uses_shared_app_server", False) is True:
+            return _CodexIpcWriteRoute(kind="local")
         controller = self._ipc_controller()
         service = self.ipc_service
         if controller is None or service is None:
@@ -1095,6 +1099,34 @@ class CodexRuntime(AgentRuntime):
         cwd: str | None = None,
     ) -> RuntimeOperationResult:
         _ = cwd
+        enqueue = getattr(self.client, "enqueue_native_message", None)
+        if (
+            callable(enqueue) and self.client_message_kv is not None
+            and external_session_id and client_message_id
+        ):
+            key = self._native_queue_key(external_session_id, client_message_id)
+            lock = self._native_queue_locks.setdefault(key, asyncio.Lock())
+            async with lock:
+                receipt = self.client_message_kv.get(key)
+                if receipt is not None:
+                    return self._native_queue_result(external_session_id, receipt.get("queueId"))
+                return await self._start_turn(
+                    session_id, external_session_id, content, selections,
+                    attachments, client_message_id,
+                )
+        return await self._start_turn(
+            session_id, external_session_id, content, selections, attachments, client_message_id,
+        )
+
+    async def _start_turn(
+        self,
+        session_id: str,
+        external_session_id: str | None,
+        content: str,
+        selections: Mapping[str, str | None] | None,
+        attachments: tuple[RuntimeAttachment, ...],
+        client_message_id: str | None,
+    ) -> RuntimeOperationResult:
         await self._bind_state_session(session_id, external_session_id)
         route = await self._ipc_route_for_write(session_id, external_session_id)
         if route.kind == "blocked":
@@ -1114,6 +1146,11 @@ class CodexRuntime(AgentRuntime):
             # Retry only a definite non-delivery, never a timeout/unknown result.
             route = await self._ipc_route_for_write(session_id, external_session_id)
             if route.kind == "blocked":
+                queued = await self._enqueue_after_writer_conflict(
+                    external_session_id, content, selections, attachments, client_message_id,
+                )
+                if queued is not None:
+                    return queued
                 return self._ipc_blocked_operation(route, external_session_id)
             if route.thread is not None:
                 return await controller.start_turn(
@@ -1142,14 +1179,30 @@ class CodexRuntime(AgentRuntime):
                     recovered.thread.thread_id,
                     recovered.thread.owner_client_id,
                 )
-                return await controller.start_turn(
+                result = await controller.start_turn(
                     session_id=session_id,
                     thread=recovered.thread,
                     content=content,
                     attachments=attachments,
                     client_message_id=client_message_id,
                 )
+                if result.code != "codex_ipc_no_client_found":
+                    return result
+                # The router confirmed that the old owner never received the
+                # message. Retry locally only after the writer releases it.
+                next_route = self._ipc_recheck_writer(recovered.thread.thread_id)
+                if next_route is None or next_route.kind != "local":
+                    queued = await self._enqueue_after_writer_conflict(
+                        external_session_id, content, selections, attachments, client_message_id,
+                    )
+                    return queued if queued is not None else result
+                recovered = next_route
             if recovered.kind == "blocked":
+                queued = await self._enqueue_after_writer_conflict(
+                    external_session_id, content, selections, attachments, client_message_id,
+                )
+                if queued is not None:
+                    return queued
                 return self._ipc_blocked_operation(
                     recovered,
                     external_session_id,
@@ -1172,11 +1225,66 @@ class CodexRuntime(AgentRuntime):
                         client_message_id=client_message_id,
                     )
                 except CodexWriterConflict:
+                    logger.warning("codex writer changed again during retry thread={}", external_session_id)
                     return self._ipc_blocked_operation(
                         _CodexIpcWriteRoute(kind="blocked", status="unreachable"),
                         external_session_id,
                     )
             raise
+
+    def _native_queue_key(self, thread_id: str, message_id: str) -> str:
+        namespace = getattr(self.host, "session_namespace", self.host.connector_id)
+        key = sha256(f"{namespace}\0{thread_id}\0{message_id}".encode()).hexdigest()
+        return f"codex.native-queue:{key}"
+
+    @staticmethod
+    def _native_queue_result(thread_id: str, queue_id: Any) -> RuntimeOperationResult:
+        result = {"externalSessionId": thread_id, "transport": "codex-native-queue"}
+        if isinstance(queue_id, str) and queue_id:
+            return RuntimeOperationResult(result={
+                **result, "executionState": "accepted", "started": False,
+                "nativeQueueId": queue_id,
+            })
+        return RuntimeOperationResult(
+            ok=False,
+            code="codex_native_queue_outcome_unknown",
+            message="Codex 未确认是否已接收这条消息。请先查看原会话，不会自动重发。",
+            result={**result, "executionState": "unknown", "retryable": False},
+        )
+
+    async def _enqueue_after_writer_conflict(
+        self,
+        thread_id: str | None,
+        content: str,
+        selections: Mapping[str, str | None] | None,
+        attachments: tuple[RuntimeAttachment, ...],
+        client_message_id: str | None,
+    ) -> RuntimeOperationResult | None:
+        enqueue = getattr(self.client, "enqueue_native_message", None)
+        store = self.client_message_kv
+        if (
+            not callable(enqueue) or store is None
+            or not thread_id or not client_message_id
+            or attachments or selections or not content.strip() or content.lstrip().startswith("/")
+            or getattr(self.client, "uses_shared_app_server", False) is not True
+        ):
+            return None
+        # Persist the intent before writing: a lost receipt must never allow
+        # a replay through the queue, the regular SDK, or desktop IPC.
+        key = self._native_queue_key(thread_id, client_message_id)
+        store.set(key, {})
+        try:
+            async with asyncio.timeout(8):
+                queue_id = await enqueue(thread_id, content, client_message_id)
+        except (CodexError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("codex native queue outcome unknown thread={} error_type={}", thread_id, type(exc).__name__)
+            return self._native_queue_result(thread_id, None)
+        if queue_id is None:
+            store.delete(key)
+            return None
+        store.set(key, {"queueId": queue_id})
+        logger.info("codex native queue accepted thread={} submission={}", thread_id, queue_id)
+        return self._native_queue_result(thread_id, queue_id)
 
     async def _recover_after_writer_conflict(
         self,
@@ -1191,18 +1299,16 @@ class CodexRuntime(AgentRuntime):
         even when the preflight probe said the thread was free.
         """
 
-        if getattr(self.client, "uses_shared_app_server", False) is True:
-            return _CodexIpcWriteRoute(
-                kind="blocked",
-                code="codex_shared_server_migration_required",
-                status="unreachable",
-                message=(
-                    "Another process still owns this session outside the shared app-server. "
-                    "If Codex Desktop owns it, finish active tasks and restart Codex Desktop "
-                    "once to use the configured shared server. Both apps can remain open afterwards. "
-                    "This message was not sent."
-                ),
-            )
+        shared = getattr(self.client, "uses_shared_app_server", False) is True
+        blocked = _CodexIpcWriteRoute(
+            kind="blocked",
+            code="codex_ipc_owner_unreachable",
+            status="unreachable",
+            message=(
+                "另一个 Codex 进程持有此会话，Anywhere 未能连接到它的写入通道。"
+                "本次消息未发送。"
+            ),
+        )
         thread_id = external_session_id
         if thread_id is None:
             state = self._session_states.get(session_id)
@@ -1210,10 +1316,12 @@ class CodexRuntime(AgentRuntime):
         controller = self._ipc_controller()
         service = self.ipc_service
         if not thread_id or controller is None or service is None:
-            return _CodexIpcWriteRoute(kind="blocked", status="unreachable")
+            return blocked
 
         discovered: FollowedThread | None = None
         try:
+            if shared and self.ipc is not None and not self.ipc.initialized:
+                await self.ipc.wait_until_initialized(IPC_WRITE_INITIALIZE_TIMEOUT_SECONDS)
             discovered = await controller.follower.follow(
                 thread_id,
                 discovery_timeout_ms=IPC_WRITE_DISCOVERY_TIMEOUT_MS,
@@ -1239,7 +1347,10 @@ class CodexRuntime(AgentRuntime):
             return route
 
         handed_off = None
-        if discovered is None or discovered.status != "following":
+        ipc_ready = self.ipc is not None and getattr(self.ipc, "initialized", True)
+        if ipc_ready and (
+            discovered is None or discovered.status in {"no_owner", "unreachable"}
+        ):
             handed_off = await self._ipc_handoff_locked_thread(thread_id)
         if handed_off is not None:
             return _CodexIpcWriteRoute(kind="followed", thread=handed_off)
@@ -1247,15 +1358,14 @@ class CodexRuntime(AgentRuntime):
         route = self._ipc_recheck_writer(thread_id)
         if route is not None:
             return route
-        return _CodexIpcWriteRoute(
-            kind="blocked",
-            code="codex_ipc_owner_unreachable",
-            status="unreachable",
-            message=(
-                "The Codex session is still held by another process, but its IPC owner "
-                "could not be reached. Reopen or quit Codex Desktop, then retry."
-            ),
+        logger.warning(
+            "codex writer conflict unresolved thread={} shared_app_server={} ipc_status={} detail={}",
+            thread_id,
+            shared,
+            discovered.status if discovered is not None else None,
+            discovered.error if discovered is not None else None,
         )
+        return blocked
 
     async def steer_turn(
         self,

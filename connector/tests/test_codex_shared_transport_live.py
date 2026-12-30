@@ -76,13 +76,16 @@ async def _run():
                         if message.get("method") == "turn/completed":
                             assert message["params"]["turn"]["status"] == "completed", message
                             break
-                bridge = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m",
-                    "connector.runtimes.codex.sdk.shared_transport", str(path),
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
+                async def open_bridge():
+                    return await asyncio.create_subprocess_exec(
+                        sys.executable, "-m",
+                        "connector.runtimes.codex.sdk.shared_transport", str(path),
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+
+                bridge = await open_bridge()
 
                 async def bridge_request(request_id, method, params):
                     bridge.stdin.write((json.dumps({
@@ -134,11 +137,40 @@ async def _run():
                 bridge.terminate()
                 await bridge.wait()
                 bridge = None
-                result = await request(4, "thread/read", {
-                    "threadId": thread_id, "includeTurns": False,
+                bridge = await open_bridge()
+                await bridge_request(1, "initialize", initialize)
+                result = await bridge_request(2, "thread/resume", {
+                    "threadId": thread_id, "excludeTurns": True,
                 })
                 assert result["thread"]["id"] == thread_id
-                print("Closing the bridge does not stop the shared server")
+                result = await request(4, "thread/read", {
+                    "threadId": thread_id, "includeTurns": True,
+                })
+                assert len(result["thread"]["turns"]) == 2
+                assert sum(turn["id"] == turn_id for turn in result["thread"]["turns"]) == 1
+                result = await request(7, "turn/start", {
+                    "threadId": thread_id,
+                    "input": [{
+                        "type": "text",
+                        "text": "Reply only STILL READY. Do not use tools or change files.",
+                    }],
+                })
+                desktop_turn_id = result["turn"]["id"]
+                async with asyncio.timeout(120):
+                    while True:
+                        message = json.loads(await desktop.recv())
+                        if (
+                            message.get("method") == "turn/completed"
+                            and message["params"]["turn"]["id"] == desktop_turn_id
+                        ):
+                            assert message["params"]["turn"]["status"] == "completed", message
+                            break
+                result = await bridge_request(4, "thread/read", {
+                    "threadId": thread_id, "includeTurns": True,
+                })
+                assert len(result["thread"]["turns"]) == 3
+                assert result["thread"]["turns"][-1]["id"] == desktop_turn_id
+                print("Bridge reconnect preserved one turn; the first client could write again")
                 await request(5, "thread/archive", {"threadId": thread_id})
         finally:
             if bridge is not None and bridge.returncode is None:
