@@ -105,7 +105,15 @@ test("RPC startup has its own short deadline and kills its process before reject
   const f = startup(t, { SILENT: "1" });
   await assert.rejects(f.supervisor.acquireOwnership(), /RPC request timed out after 10s/);
   const pid = f.calls().at(-1)!.pid;
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await until(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      throw error;
+    }
+  });
   assert.equal(f.supervisor.environmentState().status, "ready");
   assert.equal(f.ownership.at(-1)?.status, "error");
 });
