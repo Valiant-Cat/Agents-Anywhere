@@ -259,9 +259,13 @@ async def connector_dispatch(
     The Connector credential identifies both the caller and the owning account.
     The Runtime cannot supply or override either value.
     """
-    from agent_server.api.connector_ingress import _require_active_connector
+    from agent_server.api.connector_ingress import _parse_connector_authorization
 
-    connector_id = await _require_active_connector(authorization, store)
+    if authorization is None or not authorization.startswith("Connector "):
+        raise HTTPException(status_code=401, detail="expected Connector authorization")
+    connector_id, connector_token = _parse_connector_authorization(authorization)
+    if not await store.verify_connector_token(connector_id, connector_token):
+        raise HTTPException(status_code=401, detail="invalid connector credential")
     try:
         parent = await store.get_session(payload.parentSessionId or "", user_id=None)
     except KeyError:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import secrets
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
@@ -160,6 +161,46 @@ class BackendRpcClient:
             ingest_snapshot=self.ingest_snapshot,
         )
         self._runtime_sync_task: asyncio.Task[None] | None = None
+        self._delegation_server: asyncio.AbstractServer | None = None
+        self._delegation_secret = secrets.token_urlsafe(32)
+        self.agent_runtime_host._delegation_config.update(
+            {"delegation_secret": self._delegation_secret}
+        )
+
+    async def _start_delegation_bridge(self) -> None:
+        async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                raw = await asyncio.wait_for(reader.readline(), 45)
+                request = json.loads(raw)
+                if request.get("secret") != self._delegation_secret:
+                    raise ValueError("invalid delegation bridge secret")
+                payload = request.get("payload")
+                if not isinstance(payload, dict):
+                    raise TypeError("invalid delegation payload")
+                response = await self._http_client.post(
+                    f"{self.config.server_url}/api/v2/connector/delegation/dispatch",
+                    headers={
+                        "Authorization": (
+                            f"Connector {self.config.connector_id}:{self.config.connector_token}"
+                        )
+                    },
+                    json=payload,
+                )
+                body = response.json()
+                writer.write(json.dumps({"status": response.status_code, "body": body}).encode() + b"\n")
+                await writer.drain()
+            except Exception as exc:  # noqa: BLE001 - return bridge errors to the MCP client
+                writer.write(json.dumps({"status": 500, "body": {"message": str(exc)}}).encode() + b"\n")
+                await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        self._delegation_server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = self._delegation_server.sockets[0].getsockname()[1]
+        self.agent_runtime_host._delegation_config.update(
+            {"delegation_url": f"127.0.0.1:{port}"}
+        )
 
     def _reconnect_delay(self) -> float:
         """Stop connectors dropped together from reconnecting in lockstep."""
@@ -168,6 +209,7 @@ class BackendRpcClient:
     async def run_forever(self) -> None:
         await self._egress.refresh()
         self._http_client = self._new_http_client(timeout=60)
+        await self._start_delegation_bridge()
         ingest_flush_task = asyncio.create_task(self._ingest.flush_loop())
         sync_state_flush_task = asyncio.create_task(self._sync_state_flush_loop())
         try:
@@ -271,6 +313,10 @@ class BackendRpcClient:
             if self._http_client is not None:
                 await self._http_client.aclose()
                 self._http_client = None
+            if self._delegation_server is not None:
+                self._delegation_server.close()
+                await self._delegation_server.wait_closed()
+                self._delegation_server = None
 
     async def run_once(self) -> None:
         # A proxy changed in the system settings applies from this connection on.

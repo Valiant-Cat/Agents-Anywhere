@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 
@@ -119,6 +120,14 @@ class AcpAgentProvider(RuntimeProvider):
 
         def client_factory(on_update, on_interaction):
             config_values = getattr(context.host, "_delegation_config", {})
+            state_root = getattr(context.host.runtime_kv, "path", None)
+            if state_root is not None:
+                config_values = {
+                    **config_values,
+                    "parent_session_file": str(
+                        Path(state_root).parent / "delegation" / f"{uuid4().hex}.session"
+                    ),
+                }
             return AgentClient(
                 on_update,
                 on_interaction,

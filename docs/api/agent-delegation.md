@@ -33,3 +33,6 @@
 数据库迁移会在 Server 启动/升级流程中自动执行到 `v2_60`；已保存的设备 Worker 设置无需重启 Connector，设备重新在线后自动生效。这个能力以实时心跳、显式项目键、能力标签和数据库槽位预留为依据，不承诺物理 CPU/RAM 在瞬间绝对稳定。
 
 完整请求、排序、派发和兼容规则见[发现契约](../../contracts/agent-delegation/v1/README.md)。旧 Connector 因没有 v2 遥测不会出现在目录中。
+
+支持 MCP 的 ACP Runtime 会自动获得 `agents-anywhere.delegate` 工具。工具调用由本机 Connector 代理到
+`/api/v2/connector/delegation/dispatch`，不会把用户 Bearer token、工作目录或远端 Agent 私有上下文传给目标设备。

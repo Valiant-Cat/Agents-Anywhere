@@ -1,20 +1,20 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
 import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from acp import RequestError, connect_to_agent
 from acp.schema import (
     ClientCapabilities,
+    EnvVariable,
     ImageContentBlock,
     Implementation,
+    McpServerStdio,
     ResourceContentBlock,
     TextContentBlock,
-    McpServerStdio,
-    EnvVariable,
 )
 
 from ...domain.definitions import (
@@ -123,6 +123,14 @@ class AgentClient:
         self.configuration: dict[str, list] = {}
         self.session_modes: dict[str, dict] = {}
         self.delegation_config = dict(delegation_config or {})
+
+    def bind_parent_session(self, session_id: str) -> None:
+        path = self.delegation_config.get("parent_session_file")
+        if not path:
+            return
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(session_id, encoding="utf-8")
 
     # Agent → AA
 
@@ -326,13 +334,12 @@ class AgentClient:
         if not config.get("server_url") or not config.get("connector_id"):
             return []
         env = [
-            EnvVariable(name="AA_SERVER_URL", value=config["server_url"]),
-            EnvVariable(name="AA_CONNECTOR_ID", value=config["connector_id"]),
-            EnvVariable(name="AA_CONNECTOR_TOKEN", value=config.get("connector_token", "")),
+            EnvVariable(name="AA_DELEGATION_URL", value=config["delegation_url"]),
+            EnvVariable(name="AA_DELEGATION_SECRET", value=config["delegation_secret"]),
         ]
-        parent = config.get("parent_session_id")
-        if parent:
-            env.append(EnvVariable(name="AA_PARENT_SESSION_ID", value=parent))
+        parent_file = config.get("parent_session_file")
+        if parent_file:
+            env.append(EnvVariable(name="AA_PARENT_SESSION_FILE", value=parent_file))
         return [
             McpServerStdio(
                 name="agents-anywhere",

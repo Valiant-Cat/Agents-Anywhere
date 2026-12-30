@@ -572,6 +572,7 @@ class SessionService:
 
     async def _begin_prompt(self, context: dict, values: dict):
         try:
+            context["client"].bind_parent_session(values["sessionId"])
             if context.get("deferredSession"):
                 result = await self.preparation_driver.activate(
                     context, values["sessionId"]
