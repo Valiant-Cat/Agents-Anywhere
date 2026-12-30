@@ -19,6 +19,8 @@ from typing import Any, Literal
 import psutil
 
 _NATIVE_ACTIVITY_STARTUP_GRACE_SECONDS = 30
+_ROLLOUT_ACTIVITY_TAIL_BYTES = 256 * 1024
+_ROLLOUT_ACTIVITY_LIVE_TAIL_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +113,8 @@ def _source_is_recent(source: Mapping[str, Any]) -> bool:
     return age_ns <= _NATIVE_ACTIVITY_STARTUP_GRACE_SECONDS * 1_000_000_000
 
 
-def read_rollout_terminal_activity(thread: Mapping[str, Any]) -> NativeThreadActivity | None:
-    """Use explicit terminal events when the optional SQLite projection is unavailable."""
+def read_rollout_activity(thread: Mapping[str, Any]) -> NativeThreadActivity | None:
+    """Read explicit lifecycle events when the optional SQLite projection is unavailable."""
     source = source_signature(thread)
     if source is None:
         return None
@@ -121,35 +123,52 @@ def read_rollout_terminal_activity(thread: Mapping[str, Any]) -> NativeThreadAct
             header = json.loads(stream.readline(1024 * 1024))
             if header.get("type") != "session_meta" or header.get("payload", {}).get("id") != thread.get("id"):
                 return None
-            offset = max(0, source["size"] - 256 * 1024)
-            stream.seek(offset)
-            if offset:
-                stream.readline()  # Never parse a partial first record.
-            lines = stream.read().splitlines()
-        for line in reversed(lines):
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(record, dict) or record.get("type") != "event_msg":
-                continue
-            payload = record.get("payload", {})
-            if not isinstance(payload, dict):
-                continue
-            event = payload.get("type")
-            if event == "task_started":
-                return None  # Never infer completion from an earlier turn.
-            if event not in {"task_complete", "task_completed", "turn_aborted"}:
-                continue
-            turn_id = payload.get("turn_id")
-            if not isinstance(turn_id, str) or not turn_id or source_signature(thread) != source:
-                return None
-            return NativeThreadActivity(
-                "idle", turn_id, "interrupted" if event == "turn_aborted" else "completed", "terminal",
-            )
+            for budget in (_ROLLOUT_ACTIVITY_TAIL_BYTES, _ROLLOUT_ACTIVITY_LIVE_TAIL_BYTES):
+                offset = max(0, source["size"] - budget)
+                stream.seek(max(0, offset - 1))
+                tail = stream.read(budget + 1)
+                lines = tail.split(b"\n")
+                if offset:
+                    lines = lines[1:]  # Never parse a partial first record.
+                for line in reversed(lines):
+                    if not any(marker in line for marker in (
+                        b'"task_started"', b'"task_complete"', b'"task_completed"', b'"turn_aborted"',
+                    )):
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict) or record.get("type") != "event_msg":
+                        continue
+                    payload = record.get("payload", {})
+                    if not isinstance(payload, dict):
+                        continue
+                    event = payload.get("type")
+                    if event not in {"task_started", "task_complete", "task_completed", "turn_aborted"}:
+                        continue
+                    turn_id = payload.get("turn_id")
+                    if not isinstance(turn_id, str) or not turn_id or source_signature(thread) != source:
+                        return None
+                    if event == "task_started":
+                        if _source_is_open_by_codex(source):
+                            return NativeThreadActivity("running", turn_id, "inProgress", "owner")
+                        if _source_is_recent(source):
+                            return NativeThreadActivity("running", turn_id, "inProgress", "recent")
+                        return NativeThreadActivity("idle", turn_id, "inProgress", "stale")
+                    return NativeThreadActivity(
+                        "idle", turn_id, "interrupted" if event == "turn_aborted" else "completed", "terminal",
+                    )
+                # Large tool outputs can push the latest lifecycle event out of the common tail.
+                if not offset or not (_source_is_recent(source) or _source_is_open_by_codex(source)):
+                    break
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     return None
+
+
+def read_thread_activity(thread: Mapping[str, Any]) -> NativeThreadActivity | None:
+    return read_native_thread_activity(thread) or read_rollout_activity(thread)
 
 
 def _source_is_open_by_codex(source: Mapping[str, Any]) -> bool:

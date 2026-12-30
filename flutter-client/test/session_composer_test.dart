@@ -14,8 +14,15 @@ void main() {
       tester,
       size: const Size(320, 568),
       keyboardInset: 240,
-      session: _session(status: SessionStatus.running),
+      session: _session(),
     );
+    await tester.tap(find.byKey(const ValueKey('composer-input')));
+    await tester.enterText(
+      find.byKey(const ValueKey('composer-input')),
+      '继续任务',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     expect(tester.takeException(), isNull);
     final switchRect = tester.getRect(
@@ -26,7 +33,21 @@ void main() {
     );
     expect(switchRect.center.dx, greaterThan(160));
     expect(sendRect.center.dx, greaterThan(switchRect.center.dx));
+  });
+
+  testWidgets('empty draft while running shows the stop control', (
+    tester,
+  ) async {
+    await _pumpComposer(
+      tester,
+      session: _session(status: SessionStatus.running),
+      canQueueWhileBusy: true,
+    );
+    await tester.tap(find.byKey(const ValueKey('composer-input')));
+    await tester.pump();
+
     expect(find.byKey(const ValueKey('composer-interrupt')), findsOneWidget);
+    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
   });
 
   testWidgets(
@@ -52,7 +73,7 @@ void main() {
   );
 
   testWidgets(
-    'selected command chip stays in the composer with a 40pt close target',
+    'selected command chip stays in the composer with a 44pt close target',
     (tester) async {
       await _pumpComposer(tester, session: _session());
       final input = find.byKey(const ValueKey('composer-input'));
@@ -69,8 +90,8 @@ void main() {
       final removeSize = tester.getSize(
         find.byKey(const ValueKey('composer-command-remove')),
       );
-      expect(removeSize.width, greaterThanOrEqualTo(40));
-      expect(removeSize.height, greaterThanOrEqualTo(40));
+      expect(removeSize.width, greaterThanOrEqualTo(44));
+      expect(removeSize.height, greaterThanOrEqualTo(44));
 
       await tester.tap(find.byKey(const ValueKey('composer-command-remove')));
       await tester.pump();
@@ -78,7 +99,7 @@ void main() {
     },
   );
 
-  testWidgets('busy composer disables send when queue is unavailable', (
+  testWidgets('busy composer without queue keeps stop instead of send', (
     tester,
   ) async {
     await _pumpComposer(
@@ -93,13 +114,14 @@ void main() {
     );
     await tester.pump();
 
-    final send = tester.widget<InkWell>(
+    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    final stop = tester.widget<InkWell>(
       find.descendant(
-        of: find.byKey(const ValueKey('composer-send')),
+        of: find.byKey(const ValueKey('composer-interrupt')),
         matching: find.byType(InkWell),
       ),
     );
-    expect(send.onTap, isNull);
+    expect(stop.onTap, isNotNull);
   });
 
   testWidgets('delivery indicators use the left gutter and sent is silent', (
@@ -145,6 +167,29 @@ void main() {
     );
     expect(sentRect.isEmpty, isTrue);
     expect(find.text('发送成功'), findsNothing);
+
+    for (final state in <DeliveryState>[
+      DeliveryState.accepted,
+      DeliveryState.uncertain,
+    ]) {
+      await _pumpMessage(
+        tester,
+        entry: sending.copyWith(deliveryState: state),
+        api: api,
+      );
+      expect(
+        find.byKey(const ValueKey('message-delivery-sent')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('message-delivery-pending-confirmation')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('message-delivery-uncertain')),
+        findsNothing,
+      );
+    }
   });
 }
 
@@ -191,7 +236,7 @@ Future<void> _pumpComposer(
               sending: false,
               switchingTakeover: false,
               canQueueWhileBusy: canQueueWhileBusy,
-              onSend: (_, _) async => true,
+              onSend: (_, _, _) async => true,
               onTakeover: (_) {},
               onInterrupt: () {},
               onRefresh: () async {},

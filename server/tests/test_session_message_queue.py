@@ -158,7 +158,7 @@ def test_idle_codex_explicit_direct_modes_send_directly(tmp_path, mode):
     assert [params["content"] for params in _sent(fake_rpc)] == ["hello"]
 
 
-@pytest.mark.parametrize("code", ["codex_ipc_unavailable"])
+@pytest.mark.parametrize("code", ["codex_ipc_unavailable", "codex_ipc_owner_unreachable"])
 def test_definite_pre_send_refusal_waits_then_retries_same_message(tmp_path, code):
     client, fake_rpc, session_id, headers = _setup(tmp_path, status="idle")
     original = fake_rpc.request

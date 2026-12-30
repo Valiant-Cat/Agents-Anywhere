@@ -31,11 +31,19 @@ dependencies:
   flutter:
     sdk: flutter
 
-  flutter_secure_storage: ^11.2.0
+  flutter_secure_storage: ^10.3.4
   web_socket_channel: ^3.0.3
   lucide_icons_flutter: ^4.0.5
   url_launcher: ^6.3.2
   flutter_markdown_plus: ^1.1.0
+  flutter_svg: ^2.2.0
+  flutter_web_auth_2: ^5.1.0
+  crypto: ^3.0.8
+  mobile_scanner: ^7.5.1
+  file_picker: ^11.0.3
+  path_provider: ^2.1.5
+  share_plus: ^12.0.2
+  webview_flutter: ^4.13.1
 
 dev_dependencies:
   flutter_test:
@@ -58,6 +66,15 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/agents/
+    - assets/brand/
+
+  fonts:
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/caveat_wght.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

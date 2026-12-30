@@ -63,6 +63,7 @@ from connector.runtimes.codex.sdk.runtime_client import (
     CodexCompactResult,
     CodexInterruptTurnRequest,
     CodexModelListResult,
+    CodexNativeQueueError,
     CodexNotificationMessage,
     CodexResumeThreadRequest,
     CodexRuntimeClient,
@@ -654,14 +655,14 @@ class CodexSdkClient:
         except JsonRpcError as exc:
             if codex_method_unsupported(exc):
                 return None
-            raise
+            raise CodexNativeQueueError from exc
         submission = response.queued_submission
         queue_id = submission.get("id")
         if (
             not isinstance(queue_id, str) or not queue_id
             or submission.get("clientUserMessageId") != client_message_id
         ):
-            raise RuntimeError("Codex returned an invalid native queue receipt")
+            raise CodexNativeQueueError("Codex returned an invalid native queue receipt")
         return queue_id
 
     async def _start_turn(self, request: CodexStartTurnRequest) -> CodexTurnResult:

@@ -118,7 +118,13 @@ class AcpAgentProvider(RuntimeProvider):
         context = AgentContext(self.definition, config, host, runtime_root(config, host))
 
         def client_factory(on_update, on_interaction):
-            return AgentClient(on_update, on_interaction, dialect=self.definition.dialect(context))
+            config_values = getattr(context.host, "_delegation_config", {})
+            return AgentClient(
+                on_update,
+                on_interaction,
+                dialect=self.definition.dialect(context),
+                delegation_config=dict(config_values),
+            )
 
         build_runtime = self.definition.runtime or validated_runtime
         runtime = build_runtime(context, client_factory)

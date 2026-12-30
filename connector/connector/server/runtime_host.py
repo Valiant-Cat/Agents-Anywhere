@@ -56,6 +56,7 @@ class ConnectorRuntimeHost(RuntimeHostClient):
         *,
         ingest_snapshot: Callable[..., Awaitable[None]] | None = None,
         defer_payload_projection: bool = False,
+        delegation_config: Mapping[str, str] | None = None,
     ) -> None:
         self._connector_id = connector_id
         self._notifier = notifier
@@ -65,6 +66,7 @@ class ConnectorRuntimeHost(RuntimeHostClient):
         self._ingest_notifications = ingest_notifications
         self._ingest_snapshot = ingest_snapshot
         self._defer_payload_projection = defer_payload_projection
+        self._delegation_config = dict(delegation_config or {})
         self._runtime_storage = RuntimeStorageManager(sync_state_store) if isinstance(sync_state_store, JsonSyncStateStore) else None
         self._runtime_kv = None
 

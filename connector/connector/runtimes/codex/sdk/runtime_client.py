@@ -17,6 +17,10 @@ class CodexWriterConflict(RuntimeConflictError):
     """Native thread/resume refused the write lock before starting a turn."""
 
 
+class CodexNativeQueueError(RuntimeError):
+    """The shared Codex queue could not provide a delivery receipt."""
+
+
 @dataclass(frozen=True, slots=True)
 class CodexTurnInputAttachment:
     name: str

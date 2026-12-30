@@ -33,6 +33,7 @@ from connector.runtime_protocol.switch_fence import (
 from connector.runtimes import default_runtime_providers
 from connector.server.auth import ConnectorAuthenticationError, ConnectorAuthenticator
 from connector.server.capabilities import protocol_capabilities_from_runtime_types
+from connector.server.delegation import sample_capacity
 from connector.server.dispatch import (
     ConnectorRequestDispatcher,
     ConnectorRequestSession,
@@ -97,6 +98,11 @@ class BackendRpcClient:
             ingest_snapshot=self.ingest_snapshot,
             defer_payload_projection=True,
         )
+        self.agent_runtime_host._delegation_config = {
+            "server_url": config.server_url,
+            "connector_id": config.connector_id,
+            "connector_token": config.connector_token,
+        }
         if agent_runtime_providers is None:
             agent_runtime_providers = default_runtime_providers()
         self.agent_runtime_supervisor = AgentRuntimeSupervisor(
@@ -427,7 +433,9 @@ class BackendRpcClient:
     async def _heartbeat_loop(self) -> None:
         sent = 0
         while True:
-            await self.send_notification("connector.heartbeat", {})
+            await self.send_notification("connector.heartbeat", {
+                "delegation": sample_capacity(self.agent_runtime_supervisor),
+            })
             sent += 1
             if sent == 1 or sent % HEARTBEAT_LOG_INTERVAL == 0:
                 logger.info(

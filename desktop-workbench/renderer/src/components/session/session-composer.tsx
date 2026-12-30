@@ -252,7 +252,7 @@ export function SessionComposer({
     connectorOnline &&
     interruptCapability?.supported &&
     interruptCapability.allowed &&
-    (isWaiting || isRunning || isStopping || isWaitingApproval || isBlocked),
+    (isRunning || isWaitingApproval || isBlocked),
   )
   const showInterrupt = !creatingSession && canUseInterrupt && activeSessionCanInterrupt
   const [selectedPermissionMode, setSelectedPermissionMode] = React.useState("")
@@ -456,6 +456,10 @@ export function SessionComposer({
   const queueSubmitReady = queueMode && hasInput && mode.kind === "message" && !goalIntent && !goalMode && !planningIntent
   const showInterruptAction =
     showInterrupt && (mode.kind === "message" || goalIntent || goalMode) && !showCommandMenu && !queueSubmitReady
+  const showWaitingAction = connectorOnline && !isDisconnected && !sourceUnavailable && !creatingSession &&
+    !hasInput && !showCommandMenu && !showInterruptAction &&
+    (isWaiting || isRunning || isStopping || queueWaiting)
+  const showActionProgress = sending || interrupting || commandPending || showWaitingAction
   const alternativeDeliveries: MessageDelivery[] = queueSubmitReady
     ? [...(showInterrupt ? (["interrupt"] as const) : []), ...(canSteer ? (["steer"] as const) : [])]
     : []
@@ -1022,12 +1026,13 @@ export function SessionComposer({
             <Button
               type="button"
               size="icon"
-              aria-label={showInterruptAction ? tSession("interrupt") : queueSubmitReady ? tSession("deliveryQueue") : tSession("send")}
+              aria-label={showActionProgress ? tSession("composerBusy") : showInterruptAction ? tSession("interrupt") : queueSubmitReady ? tSession("deliveryQueue") : tSession("send")}
+              aria-busy={showActionProgress}
               className={cn("size-8 rounded-full", showInterruptAction && "bg-destructive text-destructive-foreground hover:bg-destructive/90")}
-              disabled={showInterruptAction ? interrupting : !(canSubmitCommand || canSubmitMessage)}
+              disabled={showActionProgress || (!showInterruptAction && !(canSubmitCommand || canSubmitMessage))}
               onClick={primaryAction}
             >
-              {sending || interrupting || commandPending ? (
+              {showActionProgress ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : showInterruptAction ? (
                 <Square className="size-4" />

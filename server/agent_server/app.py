@@ -30,6 +30,7 @@ from agent_server.api import (
     connector_terminal,
     connectors,
     dashboard_stream,
+    delegation,
     desktop_downloads,
     error_handlers,
     model_config,
@@ -439,6 +440,7 @@ def create_app(
     app.include_router(announcements.admin_router, prefix=API_V2_PREFIX)
     app.include_router(admin_usage.router, prefix=API_V2_PREFIX)
     app.include_router(dashboard_stream.router, prefix=API_V2_PREFIX)
+    app.include_router(delegation.router, prefix=API_V2_PREFIX)
     app.include_router(service.router, prefix=API_V2_PREFIX)
     app.include_router(shares.router, prefix=API_V2_PREFIX)
     app.include_router(oauth.router, prefix=API_V2_PREFIX)

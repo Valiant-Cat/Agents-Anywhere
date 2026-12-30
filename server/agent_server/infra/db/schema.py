@@ -3,10 +3,12 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     Column,
+    DateTime,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
@@ -56,7 +58,58 @@ connectors = Table(
     # JSON object of user-chosen device settings (see docs/api/device-settings.md).
     # Clients write it through the API; the server hands it to the connector.
     Column("device_settings", Text),
+    Column("delegation_settings", JSON),
     Index("idx_connectors_user_revoked", "user_id", "revoked"),
+)
+
+
+delegation_reports = Table(
+    "delegation_reports",
+    metadata,
+    Column("connector_id", Text, ForeignKey("connectors.id", ondelete="CASCADE"), primary_key=True),
+    Column("observed_at", DateTime(timezone=True), nullable=False),
+    Column("report", JSON, nullable=False),
+)
+
+
+delegation_reservations = Table(
+    "delegation_reservations",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("connector_id", Text, ForeignKey("connectors.id", ondelete="CASCADE"), nullable=False),
+    Column("runtime_id", Text, nullable=False),
+    Column("operation_id", Text, nullable=False, unique=True),
+    Column("session_id", Text),
+    Column("status", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("idx_delegation_reservations_capacity", "connector_id", "status", "expires_at"),
+)
+
+
+delegation_tasks = Table(
+    "delegation_tasks",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("parent_session_id", Text),
+    Column("child_session_id", Text),
+    Column("operation_id", Text, nullable=False, unique=True),
+    Column("connector_id", Text, nullable=False),
+    Column("runtime_id", Text, nullable=False),
+    Column("project_key", Text, nullable=False),
+    Column("capabilities", JSON, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("result", JSON),
+    Column("error", JSON),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("completed_at", DateTime(timezone=True)),
+    Index("idx_delegation_tasks_parent", "parent_session_id", "created_at"),
+    Index("idx_delegation_tasks_child", "child_session_id"),
 )
 
 

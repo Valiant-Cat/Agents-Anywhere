@@ -23,6 +23,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
+import { DelegationSettingsSection } from "@/features/dashboard/delegation-settings"
 import { DashboardSidebarToggle } from "@/components/dashboard-sidebar-toggle"
 import { LoadingState } from "@/components/loading-state"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -1037,6 +1038,19 @@ export function DevicePage() {
             </TooltipProvider>
           )}
         </section>
+
+        {/* Projects */}
+        {isLocalDesktop && authSession?.accessToken && connector && (
+          <DelegationSettingsSection
+            connectorId={connector.id}
+            token={authSession.accessToken}
+            online={connector.status === "online"}
+            runtimes={configuredRuntimes.filter((runtime) => runtime.runtimeType === "codex" || runtime.runtimeType === "claude").map((runtime) => ({
+              id: runtime.runtimeId,
+              name: runtimeInstanceName(runtime),
+            }))}
+          />
+        )}
 
         {/* Projects */}
         <section className="mb-8">

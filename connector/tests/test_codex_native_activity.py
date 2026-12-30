@@ -3,31 +3,37 @@ from __future__ import annotations
 import pytest
 
 from connector.runtime_protocol.models import SessionState
+from connector.runtimes.codex.sessions import history_index
 from connector.runtimes.codex.sessions.history_index import NativeThreadActivity
 from connector.runtimes.codex.sessions.reader import reconcile_native_activity
 
 
 @pytest.mark.parametrize("event,status", [("task_complete", "completed"), ("turn_aborted", "interrupted")])
-def test_terminal_rollout_fallback_never_ends_a_newer_turn(tmp_path, event, status):
+def test_rollout_fallback_never_ends_a_newer_turn(tmp_path, monkeypatch, event, status):
     import json
 
-    from connector.runtimes.codex.sessions.history_index import (
-        read_rollout_terminal_activity,
-    )
     path = tmp_path / "history.jsonl"
-    rows = [{"type": "session_meta", "payload": {"id": "thread"}},
+    rows = [{"type": "session_meta", "payload": {"id": "thread", "history_base": {"thread_id": "parent"}}},
             {"type": "event_msg", "payload": {"type": event, "turn_id": "ended"}}]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     thread = {"id": "thread", "path": str(path)}
-    assert read_rollout_terminal_activity(thread) == NativeThreadActivity("idle", "ended", status, "terminal")
+    assert history_index.read_thread_activity(thread) == NativeThreadActivity("idle", "ended", status, "terminal")
     with path.open("a") as stream:
         stream.write(json.dumps({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "new"}}) + "\n")
-    assert read_rollout_terminal_activity(thread) is None
-    assert read_rollout_terminal_activity({**thread, "id": "another"}) is None
+        stream.write(json.dumps({"type": "response_item", "payload": "x" * (300 * 1024)}) + "\n")
+    monkeypatch.setattr(history_index, "_source_is_open_by_codex", lambda _: True)
+    assert history_index.read_thread_activity(thread) == NativeThreadActivity("running", "new", "inProgress", "owner")
+    monkeypatch.setattr(history_index, "_source_is_open_by_codex", lambda _: False)
+    assert history_index.read_thread_activity(thread) == NativeThreadActivity("running", "new", "inProgress", "recent")
+    monkeypatch.setattr(history_index, "_source_is_recent", lambda _: False)
+    assert history_index.read_thread_activity(thread) is None
+    monkeypatch.setattr(history_index, "_ROLLOUT_ACTIVITY_TAIL_BYTES", 512 * 1024)
+    assert history_index.read_thread_activity(thread) == NativeThreadActivity("idle", "new", "inProgress", "stale")
+    assert history_index.read_thread_activity({**thread, "id": "another"}) is None
 
 
 @pytest.mark.parametrize("status", ["waiting", "waiting_approval", "blocked"])
-def test_native_running_preserves_current_interaction(status: str) -> None:
+def test_native_running_promotes_current_interaction(status: str) -> None:
     cached = SessionState(
         session_id="session",
         external_session_id="thread",
@@ -43,7 +49,9 @@ def test_native_running_preserves_current_interaction(status: str) -> None:
         native_activity=NativeThreadActivity("running", "current", "inProgress", "owner"),
     )
 
-    assert result is cached
+    assert result is not None
+    assert result.status == "running"
+    assert result.metadata["turn_id"] == "current"
 
 
 @pytest.mark.parametrize("status", ["running", "waiting", "waiting_approval", "blocked"])

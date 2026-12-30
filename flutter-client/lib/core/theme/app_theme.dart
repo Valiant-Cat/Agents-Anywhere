@@ -1,6 +1,9 @@
+import 'dart:ui';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+/// Mirrors `ios/.../Views/AppTheme.swift`.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
@@ -17,6 +20,10 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.warning,
     required this.danger,
     required this.info,
+    required this.userBubble,
+    required this.composerFill,
+    required this.elevatedFill,
+    required this.controlShadow,
   });
 
   final Color background;
@@ -32,6 +39,10 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color warning;
   final Color danger;
   final Color info;
+  final Color userBubble;
+  final Color composerFill;
+  final Color elevatedFill;
+  final Color controlShadow;
 
   @override
   AppPalette copyWith({
@@ -48,6 +59,10 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? warning,
     Color? danger,
     Color? info,
+    Color? userBubble,
+    Color? composerFill,
+    Color? elevatedFill,
+    Color? controlShadow,
   }) {
     return AppPalette(
       background: background ?? this.background,
@@ -63,6 +78,10 @@ class AppPalette extends ThemeExtension<AppPalette> {
       warning: warning ?? this.warning,
       danger: danger ?? this.danger,
       info: info ?? this.info,
+      userBubble: userBubble ?? this.userBubble,
+      composerFill: composerFill ?? this.composerFill,
+      elevatedFill: elevatedFill ?? this.elevatedFill,
+      controlShadow: controlShadow ?? this.controlShadow,
     );
   }
 
@@ -91,41 +110,76 @@ class AppPalette extends ThemeExtension<AppPalette> {
       warning: Color.lerp(warning, other.warning, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
       info: Color.lerp(info, other.info, t)!,
+      userBubble: Color.lerp(userBubble, other.userBubble, t)!,
+      composerFill: Color.lerp(composerFill, other.composerFill, t)!,
+      elevatedFill: Color.lerp(elevatedFill, other.elevatedFill, t)!,
+      controlShadow: Color.lerp(controlShadow, other.controlShadow, t)!,
     );
   }
+}
+
+abstract final class AppMetrics {
+  static const double maximumContentWidth = 780;
+  static const double composerHorizontalInset = 16;
+  static const double composerDiameter = 48;
+  static const double composerTouchTarget = 44;
+  static const double composerSendDiameter = 36;
+  static const double composerIconSize = 18;
+  static const double composerStopIconSize = 13;
+  static const double composerCollapsedInset = 2;
+  static const double composerCollapsedRadius = 24;
+  static const double composerExpandedRadius = 26;
+  static const double composerTextInset = 16;
+  static const double composerTextToActions = 10;
+  static const double composerExpandedBottomInset = 8;
+  static const double composerCollapsedTextGap = 4;
+  static const double navigationButton = 44;
+  static const double minimumTouchTarget = 44;
+  static const double sidebarRevealFraction = 0.75;
+  static const double sidebarEdgeActivationWidth = 44;
+  static const double sidebarClosedScale = 0.95;
+  static const double sidebarContentOverlayOpacity = 0.14;
 }
 
 abstract final class AppTheme {
   static const lightPalette = AppPalette(
     background: Color(0xFFFFFFFF),
-    foreground: Color(0xFF111111),
-    secondaryText: Color(0x8F111111),
-    tertiaryText: Color(0x66111111),
+    foreground: Color(0xFF000000),
+    secondaryText: Color(0x94000000),
+    tertiaryText: Color(0x61000000),
     groupedFill: Color(0x0A000000),
     sidebarSelection: Color(0x1A000000),
     stroke: Color(0x24000000),
-    strongFill: Color(0xFF111111),
+    strongFill: Color(0xFF000000),
     strongForeground: Color(0xFFFFFFFF),
-    positive: Color(0xFF16834A),
-    warning: Color(0xFFB35C00),
-    danger: Color(0xFFC02B2B),
-    info: Color(0xFF1B63C7),
+    positive: Color(0xFF34C759),
+    warning: Color(0xFFFF9500),
+    danger: Color(0xFFFF3B30),
+    info: Color(0xFF007AFF),
+    userBubble: Color(0xFFF0F0F0),
+    composerFill: Color(0xD9FFFFFF),
+    elevatedFill: Color(0xF2FFFFFF),
+    controlShadow: Color(0x14000000),
   );
 
   static const darkPalette = AppPalette(
     background: Color(0xFF000000),
     foreground: Color(0xFFFFFFFF),
     secondaryText: Color(0xA8FFFFFF),
-    tertiaryText: Color(0x78FFFFFF),
-    groupedFill: Color(0x12FFFFFF),
+    tertiaryText: Color(0x66FFFFFF),
+    groupedFill: Color(0x0FFFFFFF),
     sidebarSelection: Color(0x33FFFFFF),
     stroke: Color(0x38FFFFFF),
     strongFill: Color(0xFFFFFFFF),
     strongForeground: Color(0xFF000000),
-    positive: Color(0xFF55D68B),
-    warning: Color(0xFFFFB454),
-    danger: Color(0xFFFF7777),
-    info: Color(0xFF75A8FF),
+    positive: Color(0xFF30D158),
+    warning: Color(0xFFFF9F0A),
+    danger: Color(0xFFFF453A),
+    info: Color(0xFF0A84FF),
+    userBubble: Color(0xFF212121),
+    composerFill: Color(0xE0212121),
+    elevatedFill: Color(0xF22E2E2E),
+    controlShadow: Color(0x00000000),
   );
 
   static ThemeData light() => _build(Brightness.light, lightPalette);
@@ -144,13 +198,16 @@ abstract final class AppTheme {
       onSurface: palette.foreground,
     );
     final base = ThemeData(
-      useMaterial3: true,
+      useMaterial3: false,
       brightness: brightness,
       colorScheme: material,
       scaffoldBackgroundColor: palette.background,
       canvasColor: palette.background,
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      hoverColor: Colors.transparent,
       visualDensity: VisualDensity.standard,
+      platform: TargetPlatform.iOS,
     );
     return base.copyWith(
       extensions: <ThemeExtension<dynamic>>[palette],
@@ -172,43 +229,18 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: palette.foreground,
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
           letterSpacing: 0,
         ),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 64,
-        elevation: 0,
-        backgroundColor: palette.background.withValues(alpha: 0.96),
-        indicatorColor: palette.sidebarSelection,
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          return TextStyle(
-            fontSize: 11,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w600
-                : FontWeight.w500,
-            color: states.contains(WidgetState.selected)
-                ? palette.foreground
-                : palette.secondaryText,
-          );
-        }),
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          return IconThemeData(
-            size: 21,
-            color: states.contains(WidgetState.selected)
-                ? palette.foreground
-                : palette.secondaryText,
-          );
-        }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: palette.groupedFill,
-        hintStyle: TextStyle(color: palette.tertiaryText, fontSize: 16),
+        hintStyle: TextStyle(color: palette.secondaryText, fontSize: 17),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 15,
+          horizontal: 14,
+          vertical: 12,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -220,77 +252,32 @@ abstract final class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: palette.foreground, width: 1.2),
+          borderSide: BorderSide(color: palette.foreground, width: 1),
         ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(44, 48),
-          backgroundColor: palette.strongFill,
-          foregroundColor: palette.strongForeground,
-          disabledBackgroundColor: palette.groupedFill,
-          disabledForegroundColor: palette.tertiaryText,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(44, 48),
-          foregroundColor: palette.foreground,
-          side: BorderSide(color: palette.stroke),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: palette.foreground,
-          minimumSize: const Size(44, 44),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-      ),
-      switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          return states.contains(WidgetState.selected)
-              ? palette.strongForeground
-              : palette.background;
-        }),
-        trackColor: WidgetStateProperty.resolveWith((states) {
-          return states.contains(WidgetState.selected)
-              ? palette.strongFill
-              : palette.stroke;
-        }),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: palette.background,
-        modalBackgroundColor: palette.background,
+        backgroundColor: palette.elevatedFill,
+        modalBackgroundColor: palette.elevatedFill,
         surfaceTintColor: Colors.transparent,
-        showDragHandle: true,
-        dragHandleColor: palette.tertiaryText,
+        showDragHandle: false,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: palette.background,
+        backgroundColor: palette.elevatedFill,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       ),
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: palette.strongFill,
-        contentTextStyle: TextStyle(color: palette.strongForeground),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        },
       ),
       cupertinoOverrideTheme: CupertinoThemeData(
         brightness: brightness,
-        primaryColor: palette.strongFill,
+        primaryColor: palette.foreground,
         scaffoldBackgroundColor: palette.background,
         barBackgroundColor: palette.background,
         textTheme: CupertinoTextThemeData(primaryColor: palette.foreground),
@@ -303,4 +290,68 @@ extension AppThemeContext on BuildContext {
   AppPalette get palette => Theme.of(this).extension<AppPalette>()!;
 
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
+}
+
+/// Native glass surface approximation. SwiftUI uses `.glassEffect`; the
+/// Flutter client keeps the same blur, tint, stroke, corner radius and shadow.
+class AppGlassSurface extends StatelessWidget {
+  const AppGlassSurface({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(24)),
+    this.padding = EdgeInsets.zero,
+    this.strokeWidth = 0.8,
+    this.shadow = false,
+    this.fill,
+    this.blur = 24,
+    this.clipBehavior = Clip.antiAlias,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final EdgeInsetsGeometry padding;
+  final double strokeWidth;
+  final bool shadow;
+  final Color? fill;
+  final double blur;
+  final Clip clipBehavior;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final resolvedFill = fill ?? palette.composerFill;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: shadow
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: palette.controlShadow,
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        clipBehavior: clipBehavior,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: resolvedFill,
+              borderRadius: borderRadius,
+              border: Border.all(
+                color: palette.stroke,
+                width: strokeWidth,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
+            ),
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      ),
+    );
+  }
 }

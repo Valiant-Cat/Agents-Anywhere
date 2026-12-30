@@ -53,6 +53,7 @@ import { useWorkspace } from "@/components/workspace-context"
 import { useAuth } from "@/components/auth/auth-context"
 import { dashboardApi } from "@/features/dashboard/api"
 import { DeviceSettingsSection } from "@/features/dashboard/device-settings"
+import { DelegationSettingsSection } from "@/features/dashboard/delegation-settings"
 import { PairDeviceDialog } from "@/components/pair-device-dialog"
 import type { ConnectorRevokeResponse } from "@/features/dashboard/types"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -948,7 +949,20 @@ export function DevicePage() {
         </section>
 
         {connector.connectorKind === "desktop" && (
-          <DeviceSettingsSection connectorId={connector.id} token={authSession?.accessToken} />
+          <>
+            <DeviceSettingsSection connectorId={connector.id} token={authSession?.accessToken} />
+            {authSession?.accessToken && (
+              <DelegationSettingsSection
+                connectorId={connector.id}
+                token={authSession.accessToken}
+                online={connector.status === "online"}
+                runtimes={configuredRuntimes.filter((runtime) => runtime.runtimeType === "codex" || runtime.runtimeType === "claude").map((runtime) => ({
+                  id: runtime.runtimeId,
+                  name: runtimeInstanceName(runtime),
+                }))}
+              />
+            )}
+          </>
         )}
 
         {/* Projects */}

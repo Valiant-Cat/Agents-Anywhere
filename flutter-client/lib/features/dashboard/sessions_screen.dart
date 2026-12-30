@@ -229,7 +229,12 @@ class _SessionsScreenState extends State<SessionsScreen> {
   void _openSession(BuildContext context, SessionSummary session) {
     Navigator.of(context).push(
       CupertinoPageRoute<void>(
-        builder: (_) => ChatScreen(app: widget.app, session: session),
+        builder: (_) => ChatScreen(
+          app: widget.app,
+          session: session,
+          onMenu: () {},
+          onOpenDevice: (_) {},
+        ),
       ),
     );
   }

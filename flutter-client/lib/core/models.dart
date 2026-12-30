@@ -1,11 +1,21 @@
 import 'dart:async';
 
+import 'config.dart';
+
 Map<String, dynamic> asJsonMap(Object? value) {
   if (value is Map<String, dynamic>) return value;
   if (value is Map) {
     return value.map((key, value) => MapEntry(key.toString(), value));
   }
   return const <String, dynamic>{};
+}
+
+Map<String, dynamic>? _nullableJsonMap(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    return value.map((key, value) => MapEntry(key.toString(), value));
+  }
+  return null;
 }
 
 List<dynamic> asJsonList(Object? value) {
@@ -56,6 +66,7 @@ class UserProfile {
     required this.id,
     required this.displayName,
     required this.email,
+    this.emailVerified = false,
     required this.role,
     this.avatar,
   });
@@ -65,6 +76,7 @@ class UserProfile {
       id: stringValue(json['userId'] ?? json['id']) ?? '',
       displayName: stringValue(json['displayName']) ?? '',
       email: stringValue(json['email']),
+      emailVerified: boolValue(json['emailVerified']),
       role: stringValue(json['role']) ?? 'member',
       avatar: stringValue(json['avatar']),
     );
@@ -73,6 +85,7 @@ class UserProfile {
   final String id;
   final String displayName;
   final String? email;
+  final bool emailVerified;
   final String role;
   final String? avatar;
 
@@ -100,6 +113,106 @@ class UserProfile {
         .substring(0, source.length > 2 ? 2 : source.length)
         .toUpperCase();
   }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'userId': id,
+      'displayName': displayName,
+      'email': email,
+      'emailVerified': emailVerified,
+      'role': role,
+      'avatar': avatar,
+    };
+  }
+
+  UserProfile copyWith({
+    String? displayName,
+    String? email,
+    bool clearEmail = false,
+    bool? emailVerified,
+    String? role,
+    String? avatar,
+    bool clearAvatar = false,
+  }) {
+    return UserProfile(
+      id: id,
+      displayName: displayName ?? this.displayName,
+      email: clearEmail ? null : email ?? this.email,
+      emailVerified: emailVerified ?? this.emailVerified,
+      role: role ?? this.role,
+      avatar: clearAvatar ? null : avatar ?? this.avatar,
+    );
+  }
+}
+
+class PublicAnnouncement {
+  const PublicAnnouncement({required this.markdown, required this.publishedAt});
+
+  factory PublicAnnouncement.fromJson(Map<String, dynamic> json) {
+    return PublicAnnouncement(
+      markdown: stringValue(json['markdown']) ?? '',
+      publishedAt: stringValue(json['publishedAt']) ?? '',
+    );
+  }
+
+  final String markdown;
+  final String publishedAt;
+
+  DateTime? get publishedDate => DateTime.tryParse(publishedAt)?.toUtc();
+
+  bool get isDisplayable => markdown.trim().isNotEmpty && publishedDate != null;
+}
+
+class AuthConfig {
+  const AuthConfig({
+    required this.emailVerificationRequired,
+    required this.needsBootstrap,
+    required this.registrationOpen,
+    required this.oauthRegistrationOpen,
+    required this.oauthEnabled,
+    required this.oauthExchangeEnabled,
+    required this.passwordResetEnabled,
+    required this.oauthProviderLabel,
+    required this.setupTokenExpiresAt,
+  });
+
+  factory AuthConfig.fromJson(Map<String, dynamic> json) {
+    return AuthConfig(
+      emailVerificationRequired: boolValue(json['emailVerificationRequired']),
+      needsBootstrap: boolValue(json['needsBootstrap']),
+      registrationOpen: boolValue(json['registrationOpen']),
+      oauthRegistrationOpen: boolValue(json['oauthRegistrationOpen']),
+      oauthEnabled: boolValue(json['oauthEnabled']),
+      oauthExchangeEnabled: boolValue(json['oauthExchangeEnabled']),
+      passwordResetEnabled: boolValue(json['passwordResetEnabled']),
+      oauthProviderLabel: stringValue(json['oauthProviderLabel']),
+      setupTokenExpiresAt: stringValue(json['setupTokenExpiresAt']),
+    );
+  }
+
+  final bool emailVerificationRequired;
+  final bool needsBootstrap;
+  final bool registrationOpen;
+  final bool oauthRegistrationOpen;
+  final bool oauthEnabled;
+  final bool oauthExchangeEnabled;
+  final bool passwordResetEnabled;
+  final String? oauthProviderLabel;
+  final String? setupTokenExpiresAt;
+}
+
+class EmailCodeResult {
+  const EmailCodeResult({required this.expiresIn, required this.retryAfter});
+
+  factory EmailCodeResult.fromJson(Map<String, dynamic> json) {
+    return EmailCodeResult(
+      expiresIn: intValue(json['expiresIn'], 600),
+      retryAfter: intValue(json['retryAfter'], 60),
+    );
+  }
+
+  final int expiresIn;
+  final int retryAfter;
 }
 
 class AuthSession {
@@ -143,6 +256,28 @@ class DashboardConnector {
   final DateTime? lastSeenAt;
 
   bool get online => status == RuntimePresence.online;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'connectorKind': kind,
+      'status': status.name,
+      'deviceOs': deviceOs,
+      'lastSeenAt': lastSeenAt?.toUtc().toIso8601String(),
+    };
+  }
+
+  DashboardConnector copyWith({String? name, RuntimePresence? status}) {
+    return DashboardConnector(
+      id: id,
+      name: name ?? this.name,
+      kind: kind,
+      status: status ?? this.status,
+      deviceOs: deviceOs,
+      lastSeenAt: lastSeenAt,
+    );
+  }
 }
 
 class DashboardProject {
@@ -181,6 +316,41 @@ class DashboardProject {
   final int activeSessionCount;
   final int archivedSessionCount;
   final DateTime? lastActivityAt;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'connectorId': connectorId,
+      'name': name,
+      'workspacePath': workspacePath,
+      'pinned': pinned,
+      'sidebarSessionCounts': <String, dynamic>{
+        'active': activeSessionCount,
+        'archived': archivedSessionCount,
+      },
+      'lastActivityAt': lastActivityAt?.toUtc().toIso8601String(),
+    };
+  }
+
+  DashboardProject copyWith({
+    String? name,
+    String? workspacePath,
+    bool? pinned,
+    int? activeSessionCount,
+    int? archivedSessionCount,
+    DateTime? lastActivityAt,
+  }) {
+    return DashboardProject(
+      id: id,
+      connectorId: connectorId,
+      name: name ?? this.name,
+      workspacePath: workspacePath ?? this.workspacePath,
+      pinned: pinned ?? this.pinned,
+      activeSessionCount: activeSessionCount ?? this.activeSessionCount,
+      archivedSessionCount: archivedSessionCount ?? this.archivedSessionCount,
+      lastActivityAt: lastActivityAt ?? this.lastActivityAt,
+    );
+  }
 }
 
 class DashboardRuntime {
@@ -195,9 +365,31 @@ class DashboardRuntime {
     required this.configured,
     required this.active,
     required this.capabilities,
+    this.present = true,
+    this.available = true,
+    this.reason,
+    this.maturity,
+    this.modelConnection,
+    this.managedBy,
+    this.schema,
+    this.uiSchema = const <String, dynamic>{},
+    this.defaults = const <String, dynamic>{},
+    this.config,
+    this.secretFields = const <String, RuntimeSecretField>{},
+    this.error,
+    this.phase,
+    this.metadata = const <String, dynamic>{},
+    this.lastDiscoveredAt,
+    this.createdAt,
+    this.updatedAt,
   });
 
   factory DashboardRuntime.fromJson(Map<String, dynamic> json) {
+    final descriptor = _nullableJsonMap(json['configSchema']);
+    final schema = descriptor?['schema'] ?? json['schema'];
+    final uiSchema = descriptor?['uiSchema'] ?? json['uiSchema'];
+    final defaults = descriptor?['defaults'] ?? json['defaults'];
+    final rawSecretFields = asJsonMap(json['secretFields']);
     return DashboardRuntime(
       connectorId: stringValue(json['connectorId']) ?? '',
       runtimeId:
@@ -218,6 +410,33 @@ class DashboardRuntime {
       capabilities: asJsonMap(
         json['capabilities'],
       ).map((key, value) => MapEntry(key, boolValue(value))),
+      present: boolValue(json['present'], true),
+      available: boolValue(json['available'], true),
+      reason: stringValue(json['reason']),
+      maturity: stringValue(json['maturity']),
+      modelConnection: asJsonMap(json['modelConnection']).isEmpty
+          ? null
+          : asJsonMap(json['modelConnection']),
+      managedBy: stringValue(json['managedBy']),
+      schema: schema is Map ? Map<String, dynamic>.from(schema) : null,
+      uiSchema: uiSchema is Map
+          ? Map<String, dynamic>.from(uiSchema)
+          : const <String, dynamic>{},
+      defaults: defaults is Map
+          ? Map<String, dynamic>.from(defaults)
+          : const <String, dynamic>{},
+      config: json['config'],
+      secretFields: <String, RuntimeSecretField>{
+        for (final entry in rawSecretFields.entries)
+          if (entry.value is Map)
+            entry.key: RuntimeSecretField.fromJson(entry.value),
+      },
+      error: _nullableJsonMap(json['error']),
+      phase: json['phase'],
+      metadata: _nullableJsonMap(json['metadata']) ?? const <String, dynamic>{},
+      lastDiscoveredAt: stringValue(json['lastDiscoveredAt']),
+      createdAt: stringValue(json['createdAt']),
+      updatedAt: stringValue(json['updatedAt']),
     );
   }
 
@@ -231,11 +450,73 @@ class DashboardRuntime {
   final bool configured;
   final bool active;
   final Map<String, bool> capabilities;
+  final bool present;
+  final bool available;
+  final String? reason;
+  final String? maturity;
+  final Map<String, dynamic>? modelConnection;
+  final String? managedBy;
+  final Map<String, dynamic>? schema;
+  final Map<String, dynamic> uiSchema;
+  final Map<String, dynamic> defaults;
+  final Object? config;
+  final Map<String, RuntimeSecretField> secretFields;
+  final Map<String, dynamic>? error;
+  final Object? phase;
+  final Map<String, dynamic> metadata;
+  final String? lastDiscoveredAt;
+  final String? createdAt;
+  final String? updatedAt;
+
+  String? get badgeMaturity =>
+      stringValue(modelConnection?['maturity']) ?? maturity;
+
+  String? get modelConnectionScope => stringValue(modelConnection?['scope']);
+
+  String get sessionDisplayName =>
+      displayName.trim().isNotEmpty ? displayName.trim() : typeDisplayName;
 
   bool get usable =>
       configured &&
       active &&
       !const {'stopped', 'unavailable', 'error'}.contains(transportStatus);
+
+  String get statusLabel {
+    if (configured && !active) return '未启动';
+    return switch (transportStatus) {
+      'stopped' => '已停止',
+      'discovering' => '正在发现',
+      'available' => '可用',
+      'unavailable' => '不可用',
+      'validating' => '正在验证',
+      'starting' => '启动中',
+      'running' => '运行中',
+      'stopping' => '停止中',
+      'error' => '错误',
+      _ => '未知',
+    };
+  }
+
+  String? get errorMessage {
+    final value = error;
+    if (value == null || value.isEmpty) return null;
+    return stringValue(value['message']) ?? stringValue(value['code']);
+  }
+}
+
+class RuntimeSecretField {
+  const RuntimeSecretField({required this.isSet, this.hint});
+
+  factory RuntimeSecretField.fromJson(Object? raw) {
+    final json = asJsonMap(raw);
+    return RuntimeSecretField(
+      isSet: boolValue(json['set']),
+      hint: stringValue(json['hint']),
+    );
+  }
+
+  final bool isSet;
+  final String? hint;
 }
 
 enum SessionStatus {
@@ -348,6 +629,31 @@ class SessionSummary {
   final DateTime? sortAt;
   final bool? canRename;
 
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'connectorId': connectorId,
+      'projectId': projectId,
+      'runtimeId': runtimeId,
+      'runtimeType': runtimeKind,
+      'runtimeName': runtimeName,
+      'externalSessionId': externalSessionId,
+      'title': title,
+      'cwd': cwd,
+      'status': status.name,
+      'takeover': takeover,
+      'connectorStatus': connectorStatus.name,
+      'pinned': pinned,
+      'archived': archived,
+      'unread': unread,
+      'lastReadSeq': lastReadSeq,
+      'updatedSeq': updatedSeq,
+      'lastActivityAt': lastActivityAt?.toUtc().toIso8601String(),
+      'sortAt': sortAt?.toUtc().toIso8601String(),
+      'canRename': canRename,
+    };
+  }
+
   String get displayTitle {
     final value = title?.trim();
     if (value != null && value.isNotEmpty) return value;
@@ -373,13 +679,18 @@ class SessionSummary {
     String? title,
     SessionStatus? status,
     bool? takeover,
+    bool? pinned,
+    bool? archived,
     bool? unread,
     int? updatedSeq,
+    bool? canRename,
+    String? projectId,
+    bool clearProjectId = false,
   }) {
     return SessionSummary(
       id: id,
       connectorId: connectorId,
-      projectId: projectId,
+      projectId: clearProjectId ? null : projectId ?? this.projectId,
       runtimeId: runtimeId,
       runtimeKind: runtimeKind,
       runtimeName: runtimeName,
@@ -389,16 +700,63 @@ class SessionSummary {
       status: status ?? this.status,
       takeover: takeover ?? this.takeover,
       connectorStatus: connectorStatus,
-      pinned: pinned,
-      archived: archived,
+      pinned: pinned ?? this.pinned,
+      archived: archived ?? this.archived,
       unread: unread ?? this.unread,
       lastReadSeq: lastReadSeq,
       updatedSeq: updatedSeq ?? this.updatedSeq,
       lastActivityAt: lastActivityAt,
       sortAt: sortAt,
-      canRename: canRename,
+      canRename: canRename ?? this.canRename,
     );
   }
+}
+
+class ConnectorCredential {
+  const ConnectorCredential({
+    required this.connector,
+    required this.connectorToken,
+    required this.tokenPrefix,
+  });
+
+  factory ConnectorCredential.fromJson(Map<String, dynamic> json) {
+    return ConnectorCredential(
+      connector: DashboardConnector.fromJson(asJsonMap(json['connector'])),
+      connectorToken: stringValue(json['connectorToken']) ?? '',
+      tokenPrefix: stringValue(json['tokenPrefix']) ?? '',
+    );
+  }
+
+  final DashboardConnector connector;
+  final String connectorToken;
+  final String tokenPrefix;
+
+  ConnectorCredential copyWith({DashboardConnector? connector}) {
+    return ConnectorCredential(
+      connector: connector ?? this.connector,
+      connectorToken: connectorToken,
+      tokenPrefix: tokenPrefix,
+    );
+  }
+}
+
+class PairingClaimResult {
+  const PairingClaimResult({required this.status, required this.connector});
+
+  factory PairingClaimResult.fromJson(Map<String, dynamic> json) {
+    final connectorJson = asJsonMap(json['connector']);
+    return PairingClaimResult(
+      status: stringValue(json['status']) ?? '',
+      connector: connectorJson.isEmpty
+          ? null
+          : DashboardConnector.fromJson(connectorJson),
+    );
+  }
+
+  final String status;
+  final DashboardConnector? connector;
+
+  bool get claimed => status == 'claimed' && connector != null;
 }
 
 class DashboardData {
@@ -448,6 +806,28 @@ class DashboardData {
   final List<SessionSummary> sessions;
   final List<DashboardRuntime> runtimes;
 
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'connectors': connectors.map((item) => item.toJson()).toList(),
+      'projects': projects.map((item) => item.toJson()).toList(),
+      'sessions': sessions.map((item) => item.toJson()).toList(),
+    };
+  }
+
+  DashboardData copyWith({
+    List<DashboardConnector>? connectors,
+    List<DashboardProject>? projects,
+    List<SessionSummary>? sessions,
+    List<DashboardRuntime>? runtimes,
+  }) {
+    return DashboardData(
+      connectors: connectors ?? this.connectors,
+      projects: projects ?? this.projects,
+      sessions: sessions ?? this.sessions,
+      runtimes: runtimes ?? this.runtimes,
+    );
+  }
+
   DashboardProject? projectById(String? id) {
     if (id == null) return null;
     for (final project in projects) {
@@ -464,7 +844,7 @@ class DashboardData {
   }
 }
 
-enum DeliveryState { sending, sent, failed }
+enum DeliveryState { sending, accepted, uncertain, sent, failed }
 
 class TimelineEntry {
   const TimelineEntry({
@@ -515,6 +895,7 @@ class TimelineEntry {
     required String sessionId,
     required String clientMessageId,
     required String text,
+    List<TimelineAttachment> attachments = const <TimelineAttachment>[],
   }) {
     return TimelineEntry(
       id: 'local-$clientMessageId',
@@ -522,7 +903,22 @@ class TimelineEntry {
       type: 'message',
       status: 'pending',
       role: 'user',
-      content: <String, dynamic>{'text': text},
+      content: <String, dynamic>{
+        'text': text,
+        if (attachments.isNotEmpty)
+          'attachments': attachments
+              .map(
+                (item) => <String, dynamic>{
+                  'fileId': item.fileId,
+                  'name': item.name,
+                  'mediaType': item.mediaType,
+                  'url': item.url,
+                  'thumbnailUrl': item.thumbnailUrl,
+                  'size': item.size,
+                },
+              )
+              .toList(growable: false),
+      },
       raw: const <String, dynamic>{},
       orderSeq: 1 << 52,
       revision: 0,
@@ -562,6 +958,19 @@ class TimelineEntry {
       type == 'artifact' ||
       type == 'attachment';
 
+  DeliveryState? get effectiveDeliveryState {
+    if (!isUser && !isLocal) return null;
+    if (deliveryState != null) return deliveryState;
+    return switch (status.toLowerCase()) {
+      'failed' || 'error' || 'rejected' => DeliveryState.failed,
+      'accepted' => DeliveryState.accepted,
+      'queued' => DeliveryState.sent,
+      'uncertain' => DeliveryState.uncertain,
+      'pending' || 'sending' => DeliveryState.sending,
+      _ => DeliveryState.sent,
+    };
+  }
+
   String? get echoClientMessageId {
     final source = asJsonMap(raw['source']);
     return stringValue(source['clientMessageId']) ??
@@ -597,7 +1006,7 @@ class TimelineEntry {
   List<TimelineAttachment> get attachments {
     return asJsonList(content['attachments'])
         .map(asJsonMap)
-        .map(TimelineAttachment.fromJson)
+        .map((item) => TimelineAttachment.fromJson(item, sessionId: sessionId))
         .where((item) => item.url != null || item.name.isNotEmpty)
         .toList(growable: false);
   }
@@ -619,6 +1028,41 @@ class TimelineEntry {
       deliveryState: deliveryState ?? this.deliveryState,
       clientMessageId: clientMessageId,
       localFailure: localFailure ?? this.localFailure,
+    );
+  }
+
+  TimelineEntry withContentAttachments(List<TimelineAttachment> attachments) {
+    return TimelineEntry(
+      id: id,
+      sessionId: sessionId,
+      type: type,
+      status: status,
+      role: role,
+      content: <String, dynamic>{
+        ...content,
+        if (attachments.isNotEmpty)
+          'attachments': attachments
+              .map(
+                (item) => <String, dynamic>{
+                  'fileId': item.fileId,
+                  'name': item.name,
+                  'mediaType': item.mediaType,
+                  'url': item.url,
+                  'thumbnailUrl': item.thumbnailUrl,
+                  'size': item.size,
+                },
+              )
+              .toList(growable: false),
+      },
+      raw: raw,
+      orderSeq: orderSeq,
+      revision: revision,
+      updatedSeq: updatedSeq,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      deliveryState: deliveryState,
+      clientMessageId: clientMessageId,
+      localFailure: localFailure,
     );
   }
 }
@@ -646,21 +1090,41 @@ class TimelineAttachment {
     required this.name,
     required this.mediaType,
     required this.url,
+    this.fileId,
+    this.thumbnailUrl,
+    this.size,
+    this.localBytes,
   });
 
-  factory TimelineAttachment.fromJson(Map<String, dynamic> json) {
+  factory TimelineAttachment.fromJson(
+    Map<String, dynamic> json, {
+    String? sessionId,
+  }) {
+    final fileId = stringValue(json['fileId'] ?? json['id']);
+    final explicitUrl = stringValue(
+      json['url'] ?? json['downloadUrl'] ?? json['thumbnailUrl'],
+    );
     return TimelineAttachment(
       name: stringValue(json['name'] ?? json['fileName']) ?? '',
       mediaType: stringValue(json['mediaType'] ?? json['mimeType']) ?? '',
-      url: stringValue(
-        json['url'] ?? json['downloadUrl'] ?? json['thumbnailUrl'],
-      ),
+      url:
+          explicitUrl ??
+          (sessionId != null && fileId != null && fileId.isNotEmpty
+              ? '/api/v2/sessions/${Uri.encodeComponent(sessionId)}/attachments/${Uri.encodeComponent(fileId)}'
+              : null),
+      fileId: fileId,
+      thumbnailUrl: stringValue(json['thumbnailUrl']),
+      size: json['size'] is num ? (json['size'] as num).toInt() : null,
     );
   }
 
   final String name;
   final String mediaType;
   final String? url;
+  final String? fileId;
+  final String? thumbnailUrl;
+  final int? size;
+  final List<int>? localBytes;
 
   bool get isImage =>
       mediaType.startsWith('image/') ||
@@ -694,6 +1158,112 @@ class RuntimeCommand {
   final String? description;
   final bool enabled;
   final bool acceptsArgs;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'title': title,
+      'description': description,
+      'enabled': enabled,
+      'acceptsArgs': acceptsArgs,
+    };
+  }
+}
+
+class RuntimeCatalogOption {
+  const RuntimeCatalogOption({
+    required this.id,
+    required this.title,
+    required this.detail,
+    required this.selectionId,
+    required this.enabled,
+    required this.isDefault,
+    required this.selected,
+    required this.disabledReason,
+  });
+
+  factory RuntimeCatalogOption.fromJson(Map<String, dynamic> json) {
+    return RuntimeCatalogOption(
+      id: stringValue(json['id']) ?? '',
+      title:
+          stringValue(json['displayName']) ??
+          stringValue(json['title']) ??
+          stringValue(json['name']) ??
+          stringValue(json['id']) ??
+          '',
+      detail:
+          stringValue(json['description']) ??
+          stringValue(json['subtitle']) ??
+          '',
+      selectionId: stringValue(json['selectionId'] ?? json['selectionID']),
+      enabled: boolValue(json['enabled'], true),
+      isDefault: boolValue(json['default']),
+      selected: boolValue(json['selected']),
+      disabledReason: stringValue(json['disabledReason']),
+    );
+  }
+
+  final String id;
+  final String title;
+  final String detail;
+  final String? selectionId;
+  final bool enabled;
+  final bool isDefault;
+  final bool selected;
+  final String? disabledReason;
+}
+
+class RuntimeModelOption {
+  const RuntimeModelOption({required this.option, required this.reasoning});
+
+  factory RuntimeModelOption.fromJson(Map<String, dynamic> json) {
+    return RuntimeModelOption(
+      option: RuntimeCatalogOption.fromJson(<String, dynamic>{
+        ...json,
+        if (json['displayName'] == null) 'displayName': json['id'],
+      }),
+      reasoning: asJsonList(json['reasoningItems'] ?? json['reasoning'])
+          .map(asJsonMap)
+          .map(RuntimeCatalogOption.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final RuntimeCatalogOption option;
+  final List<RuntimeCatalogOption> reasoning;
+}
+
+class RuntimeSettingsCatalog {
+  const RuntimeSettingsCatalog({
+    required this.models,
+    required this.permissions,
+  });
+
+  factory RuntimeSettingsCatalog.fromJson({
+    required Map<String, dynamic> modelJson,
+    required Map<String, dynamic> permissionJson,
+  }) {
+    final modelCatalog = asJsonMap(modelJson['catalog'] ?? modelJson);
+    final permissionCatalog = asJsonMap(
+      permissionJson['catalog'] ?? permissionJson,
+    );
+    return RuntimeSettingsCatalog(
+      models: asJsonList(
+        modelCatalog['models'] ?? modelJson['models'],
+      ).map(asJsonMap).map(RuntimeModelOption.fromJson).toList(growable: false),
+      permissions:
+          asJsonList(
+                permissionCatalog['permissions'] ??
+                    permissionJson['permissions'],
+              )
+              .map(asJsonMap)
+              .map(RuntimeCatalogOption.fromJson)
+              .toList(growable: false),
+    );
+  }
+
+  final List<RuntimeModelOption> models;
+  final List<RuntimeCatalogOption> permissions;
 }
 
 class RuntimeCapability {
@@ -704,6 +1274,8 @@ class RuntimeCapability {
     required this.supported,
     required this.available,
     required this.allowed,
+    this.unavailableReason,
+    this.metadata = const <String, dynamic>{},
   });
 
   factory RuntimeCapability.fromJson(Map<String, dynamic> json) {
@@ -714,6 +1286,8 @@ class RuntimeCapability {
       supported: boolValue(json['supported'], true),
       available: boolValue(json['available'], true),
       allowed: boolValue(json['allowed'], true),
+      unavailableReason: stringValue(json['unavailableReason']),
+      metadata: asJsonMap(json['metadata']),
     );
   }
 
@@ -723,6 +1297,8 @@ class RuntimeCapability {
   final bool supported;
   final bool available;
   final bool allowed;
+  final String? unavailableReason;
+  final Map<String, dynamic> metadata;
 
   bool get usable => supported && available && allowed;
 }
@@ -791,6 +1367,9 @@ class SessionSnapshot {
     required this.items,
     required this.commands,
     required this.capabilities,
+    this.hasOlder = false,
+    this.nextSeq = 0,
+    this.raw = const <String, dynamic>{},
   });
 
   final SessionSummary session;
@@ -798,6 +1377,66 @@ class SessionSnapshot {
   final List<TimelineEntry> items;
   final List<RuntimeCommand> commands;
   final CapabilitySet capabilities;
+  final bool hasOlder;
+  final int nextSeq;
+  final Map<String, dynamic> raw;
+}
+
+class TimelinePage {
+  const TimelinePage({
+    required this.items,
+    required this.hasMore,
+    required this.nextSeq,
+  });
+
+  final List<TimelineEntry> items;
+  final bool hasMore;
+  final int nextSeq;
+}
+
+class MobileLoginPayload {
+  const MobileLoginPayload({
+    required this.userId,
+    required this.loginToken,
+    required this.webUrl,
+  });
+
+  factory MobileLoginPayload.fromJson(Map<String, dynamic> json) {
+    return MobileLoginPayload(
+      userId: stringValue(json['userId']) ?? '',
+      loginToken: stringValue(json['loginToken']) ?? '',
+      webUrl:
+          stringValue(json['webUrl'] ?? json['serverUrl']) ??
+          AppConfig.defaultServerUrl,
+    );
+  }
+
+  final String userId;
+  final String loginToken;
+  final String webUrl;
+
+  bool get isValid =>
+      userId.trim().isNotEmpty &&
+      loginToken.trim().isNotEmpty &&
+      webUrl.trim().isNotEmpty;
+}
+
+class ComposerAttachmentDraft {
+  const ComposerAttachmentDraft({
+    required this.id,
+    required this.name,
+    required this.mediaType,
+    required this.bytes,
+    this.previewBytes,
+  });
+
+  final String id;
+  final String name;
+  final String mediaType;
+  final List<int> bytes;
+  final List<int>? previewBytes;
+
+  bool get isImage => mediaType.startsWith('image/');
 }
 
 class DashboardSocketMessage {
@@ -845,10 +1484,11 @@ class SessionSocketEvent {
 }
 
 class AppException implements Exception {
-  const AppException(this.message, {this.statusCode});
+  const AppException(this.message, {this.statusCode, this.serverCode});
 
   final String message;
   final int? statusCode;
+  final String? serverCode;
 
   @override
   String toString() => message;

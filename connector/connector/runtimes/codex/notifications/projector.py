@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Mapping
 
 from connector.runtime_protocol import (
     RuntimeSessionSourceStateCache,
@@ -56,6 +57,31 @@ class CodexNotificationProjector:
             session_states=self.session_states,
             active_turn_ids=self.active_turn_ids,
             timeline=self.timeline,
+        )
+
+    async def mark_native_queue_accepted(
+        self,
+        *,
+        session_id: str,
+        thread_id: str,
+        queue_id: str,
+        client_message_id: str,
+    ) -> None:
+        """Publish the waiting state after the shared native queue accepts input."""
+
+        previous = self.session_states.get(session_id)
+        metadata: Mapping[str, object] = {
+            **(dict(previous.metadata) if previous is not None else {}),
+            "source": "codex.native_queue.accepted",
+            "native_queue_id": queue_id,
+            "client_message_id": client_message_id,
+        }
+        await self.session_states.update(
+            session_id=session_id,
+            external_session_id=thread_id,
+            status="waiting",
+            selections=dict(previous.selections) if previous is not None else {},
+            metadata=metadata,
         )
 
     async def handle(self, message: CodexNotificationMessage) -> None:

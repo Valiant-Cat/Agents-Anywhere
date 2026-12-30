@@ -12,6 +12,7 @@ from agent_server.core.catalogs import (
     validate_model_catalog,
     validate_permission_catalog,
 )
+from agent_server.core.delegation import DelegationCapacity
 from agent_server.core.models import (
     NoticeIn,
     SessionStatus,
@@ -165,6 +166,15 @@ class ConnectorProtocolNotificationHandler:
             return None
         if method == "connector.heartbeat":
             await self._store.record_connector_activity(connector_id)
+            telemetry = params.get("delegation")
+            if isinstance(telemetry, dict) and telemetry.get("version") == 2:
+                try:
+                    report = DelegationCapacity.model_validate(telemetry)
+                except ValidationError as exc:
+                    raise NotificationValidationError(
+                        "invalid_delegation_capacity", "invalid delegation capacity report"
+                    ) from exc
+                await self._store.save_delegation_report(connector_id, report)
         elif method == "connector.preferencesUpdated":
             await self._update_preferences(connector_id, params)
         elif method == "protocol.capabilitiesUpdated":
@@ -654,6 +664,9 @@ class SessionStateNotificationHandler:
             external_session_id=external_session_id,
             params=params,
         )
+        delegation = getattr(self._store, "update_delegation_task_for_child", None)
+        if delegation is not None and runtime_state["status"] == "running":
+            await delegation(child_session_id=session_id, status="running")
         if (
             runtime_state["status"] == "running"
             and await self._store.get_active_run(session_id) is None
@@ -666,6 +679,12 @@ class SessionStateNotificationHandler:
             )
         if runtime_state["status"] in {"idle", "error"}:
             await self._store.clear_active_run(session_id)
+            if delegation is not None:
+                await delegation(
+                    child_session_id=session_id,
+                    status="failed" if runtime_state["status"] == "error" else "succeeded",
+                    error=runtime_state.get("error") if runtime_state["status"] == "error" else None,
+                )
         return IngestEffect(
             session_id=session_id,
             runtime_state=runtime_state,
@@ -801,6 +820,63 @@ class SessionTurnEndedNotificationHandler:
                     started_at=await self._usage.last_message_sent_at(session.id),
                 )
             )
+        delegation = getattr(self._store, "update_delegation_task_for_child", None)
+        if delegation is not None:
+            task = await delegation(
+                child_session_id=session.id,
+                status={
+                    "completed": "succeeded",
+                    "failed": "failed",
+                    "interrupted": "failed",
+                    "cancelled": "cancelled",
+                }[outcome],
+                result={"outcome": outcome, "turnId": turn_id},
+                error=(
+                    {"code": "child_turn_failed", "message": "远端 Agent 执行失败。"}
+                    if outcome == "failed"
+                    else None
+                ),
+            )
+            if task and task.get("parent_session_id"):
+                parent_id = task["parent_session_id"]
+                try:
+                    await self._store.get_session(parent_id)
+                    content = {
+                        "kind": "delegation_result",
+                        "delegationId": task["id"],
+                        "childSessionId": session.id,
+                        "status": {
+                            "completed": "succeeded",
+                            "failed": "failed",
+                            "interrupted": "failed",
+                            "cancelled": "cancelled",
+                        }[outcome],
+                        "summary": f"远端委派任务已结束：{outcome}。",
+                    }
+                    encoded = json.dumps(content, ensure_ascii=False, sort_keys=True)
+                    await self._store.upsert_timeline_item(
+                        session_id=parent_id,
+                        item=TimelineItemIn(
+                            id=f"delegation-result-{task['id']}",
+                            sessionId=parent_id,
+                            type="system",
+                            status="done" if outcome == "completed" else "failed",
+                            role="system",
+                            content=content,
+                            source={
+                                "runtime": "platform",
+                                "sessionId": parent_id,
+                                "event": "delegation.result",
+                                "derivedKey": f"delegation:{task['id']}",
+                            },
+                            orderSeq=await self._store.get_max_timeline_order_seq(parent_id) + 1,
+                            contentHash=hashlib.sha256(encoded.encode()).hexdigest(),
+                        ),
+                    )
+                except KeyError:
+                    logger.warning(
+                        "delegation parent session disappeared task_id={}", task["id"]
+                    )
         return IngestEffect(
             session_id=session.id,
             session_changed=True,

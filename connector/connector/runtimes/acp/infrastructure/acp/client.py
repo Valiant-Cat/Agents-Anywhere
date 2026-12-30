@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import re
 from dataclasses import dataclass
 
@@ -11,6 +13,8 @@ from acp.schema import (
     Implementation,
     ResourceContentBlock,
     TextContentBlock,
+    McpServerStdio,
+    EnvVariable,
 )
 
 from ...domain.definitions import (
@@ -99,7 +103,14 @@ class AgentClient:
     #: Raw JSON-RPC observers, used only to record verification traffic.
     stream_observers: tuple = ()
 
-    def __init__(self, on_update, on_interaction, *, dialect: AcpDialect | None = None):
+    def __init__(
+        self,
+        on_update,
+        on_interaction,
+        *,
+        dialect: AcpDialect | None = None,
+        delegation_config: dict[str, str] | None = None,
+    ):
         self.dialect = dialect or GENERIC_DIALECT
         self.process = AgentProcess()
         self.emit = on_update
@@ -111,6 +122,7 @@ class AgentClient:
         self.commands: dict[str, list] = {}
         self.configuration: dict[str, list] = {}
         self.session_modes: dict[str, dict] = {}
+        self.delegation_config = dict(delegation_config or {})
 
     # Agent → AA
 
@@ -280,7 +292,9 @@ class AgentClient:
     async def open_session(self, cwd: str, **metadata) -> dict:
         try:
             result = wire(
-                await self.connection.new_session(cwd=cwd, mcp_servers=[], **metadata)
+                await self.connection.new_session(
+                    cwd=cwd, mcp_servers=self._mcp_servers(), **metadata
+                )
             )
         except RequestError as error:
             raise self.classify(error, "open") from error
@@ -292,13 +306,13 @@ class AgentClient:
             if self.capabilities.get("sessionCapabilities", {}).get("resume") is not None:
                 result = wire(
                     await self.connection.resume_session(
-                        session_id=session_id, cwd=cwd, mcp_servers=[], **metadata
+                        session_id=session_id, cwd=cwd, mcp_servers=self._mcp_servers(), **metadata
                     )
                 )
             elif self.capabilities.get("loadSession") is True:
                 result = wire(
                     await self.connection.load_session(
-                        session_id=session_id, cwd=cwd, mcp_servers=[], **metadata
+                        session_id=session_id, cwd=cwd, mcp_servers=self._mcp_servers(), **metadata
                     )
                 )
             else:
@@ -306,6 +320,27 @@ class AgentClient:
         except RequestError as error:
             raise self.classify(error, "resume") from error
         return self.adapt_session(session_id, result)
+
+    def _mcp_servers(self) -> list[McpServerStdio]:
+        config = self.delegation_config
+        if not config.get("server_url") or not config.get("connector_id"):
+            return []
+        env = [
+            EnvVariable(name="AA_SERVER_URL", value=config["server_url"]),
+            EnvVariable(name="AA_CONNECTOR_ID", value=config["connector_id"]),
+            EnvVariable(name="AA_CONNECTOR_TOKEN", value=config.get("connector_token", "")),
+        ]
+        parent = config.get("parent_session_id")
+        if parent:
+            env.append(EnvVariable(name="AA_PARENT_SESSION_ID", value=parent))
+        return [
+            McpServerStdio(
+                name="agents-anywhere",
+                command=sys.executable,
+                args=["-m", "connector.server.delegation_mcp"],
+                env=env,
+            )
+        ]
 
     # Input
 

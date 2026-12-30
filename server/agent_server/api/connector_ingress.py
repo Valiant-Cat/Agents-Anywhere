@@ -646,6 +646,7 @@ async def connector_ws(
                     await websocket.close(code=1008, reason="connector was revoked")
                     return
                 await runtime_service.mark_reconnecting(connector_id)
+                await db.clear_delegation_report(connector_id)
                 await db.record_connector_activity(connector_id)
                 await websocket.accept()
                 if not await manager.mark_ready(connection):

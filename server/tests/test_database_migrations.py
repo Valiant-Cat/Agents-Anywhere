@@ -5,6 +5,12 @@ import hashlib
 import json
 
 import pytest
+from alembic import command
+from sqlalchemy import BigInteger, create_engine, inspect, text
+from sqlalchemy.dialects.postgresql import asyncpg as postgresql_asyncpg
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
 from agent_server.infra.db.engine import build_engine, resolve_db_url
 from agent_server.infra.db.migrations import (
     CURRENT_SCHEMA_REVISION,
@@ -25,12 +31,7 @@ from agent_server.infra.db.schema import (
     sessions,
     timeline_items,
 )
-from alembic import command
 from migrations.versions import v2_24
-from sqlalchemy import BigInteger, create_engine, inspect, text
-from sqlalchemy.dialects.postgresql import asyncpg as postgresql_asyncpg
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
 
 def _sync_url(url: str) -> str:
@@ -283,6 +284,10 @@ def test_v2_0_database_upgrades_through_current_revision(fresh_database_url) -> 
         ("v2_53", "v2_54"),
         ("v2_54", "v2_55"),
         ("v2_55", "v2_56"),
+        ("v2_56", "v2_57"),
+        ("v2_57", "v2_58"),
+        ("v2_58", "v2_59"),
+        ("v2_59", "v2_60"),
     ],
 )
 def test_every_adjacent_schema_upgrade(tmp_path,
@@ -1023,9 +1028,9 @@ def test_unversioned_runtime_schema_is_classified_by_actual_columns(tmp_path,
     )
 
 
-def test_current_schema_version_is_v2_56() -> None:
-    assert CURRENT_SCHEMA_REVISION == "v2_56"
-    assert CURRENT_SCHEMA_VERSION == "2.56"
+def test_current_schema_version_is_v2_60() -> None:
+    assert CURRENT_SCHEMA_REVISION == "v2_60"
+    assert CURRENT_SCHEMA_VERSION == "2.58"
 
 
 def test_v2_49_tracks_inventory_scans_without_rewriting_sessions(

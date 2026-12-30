@@ -111,6 +111,11 @@ SESSION_SOURCE_ERROR_CODES = {
 
 _CODEX_WRITE_ROUTE_REFUSALS = {
     "codex_ipc_unavailable",
+    # The owner may be between IPC reconnects. This is a confirmed
+    # pre-delivery refusal, so keep the queue item retryable instead of
+    # converting a transient handoff gap into a permanent user-visible
+    # failure.
+    "codex_ipc_owner_unreachable",
 }
 
 

@@ -4,6 +4,10 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 
 from agent_server.core.catalogs import CatalogType, CatalogUpdateOutcome
+from agent_server.core.delegation import (
+    DelegationCapacity,
+    DelegationSettings,
+)
 from agent_server.core.device_runtime import RuntimeTypeDescriptor
 from agent_server.core.models import (
     ConnectorSessionResolution,
@@ -268,6 +272,30 @@ class ConnectorNotificationRepository(
     TimelineEffectRepository,
     Protocol,
 ):
+    async def save_delegation_report(
+        self, connector_id: str, report: DelegationCapacity
+    ) -> None: ...
+
+    async def get_delegation_settings(
+        self, connector_id: str, *, user_id: str
+    ) -> tuple[DelegationSettings, bool]: ...
+
+    async def save_delegation_settings(
+        self, connector_id: str, settings: DelegationSettings, *, user_id: str
+    ) -> None: ...
+
+    async def reserve_delegation_worker(self, **values: Any) -> str | None: ...
+    async def complete_delegation_reservation(self, reservation_id: str, *, session_id: str) -> None: ...
+    async def release_delegation_reservation(self, reservation_id: str) -> None: ...
+    async def update_delegation_task_for_child(
+        self,
+        *,
+        child_session_id: str,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None: ...
+
     async def refresh_unchanged_session_source(
         self, session_id: str, *, connector_id: str, runtime: str, runtime_id: str,
         availability: str, reason: str | None, observed_at: str | None,

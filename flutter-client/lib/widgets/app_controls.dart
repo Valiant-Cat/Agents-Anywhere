@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/models.dart';
+import '../core/runtime_config.dart';
 import '../core/theme/app_theme.dart';
 
 class GlassIconButton extends StatelessWidget {
@@ -73,6 +74,38 @@ class StatusDot extends StatelessWidget {
                 BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 7),
               ]
             : null,
+      ),
+    );
+  }
+}
+
+class RuntimeMaturityBadge extends StatelessWidget {
+  const RuntimeMaturityBadge({super.key, required this.maturity});
+
+  final String? maturity;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = runtimeMaturityBadge(maturity);
+    if (label == null) return const SizedBox.shrink();
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: palette.secondaryText.withValues(alpha: 0.5),
+          width: 1,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: palette.secondaryText,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          height: 1.15,
+        ),
       ),
     );
   }

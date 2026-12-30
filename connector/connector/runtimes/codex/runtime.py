@@ -8,8 +8,6 @@ from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakValueDictionary
 
-from openai_codex.errors import CodexError
-
 from connector.core.json_kv import JsonKeyValueStore
 from connector.logging import logger
 from connector.runtime_protocol import (
@@ -77,6 +75,7 @@ from connector.runtimes.codex.notifications.projector import notification_event
 from connector.runtimes.codex.sdk.runtime_client import (
     CodexCompactResult,
     CodexModelListResult,
+    CodexNativeQueueError,
     CodexRuntimeClient,
     CodexWriterConflict,
 )
@@ -1276,13 +1275,30 @@ class CodexRuntime(AgentRuntime):
         try:
             async with asyncio.timeout(8):
                 queue_id = await enqueue(thread_id, content, client_message_id)
-        except (CodexError, OSError, RuntimeError, ValueError) as exc:
+        except (CodexNativeQueueError, OSError, RuntimeError, ValueError) as exc:
             logger.warning("codex native queue outcome unknown thread={} error_type={}", thread_id, type(exc).__name__)
             return self._native_queue_result(thread_id, None)
         if queue_id is None:
             store.delete(key)
             return None
         store.set(key, {"queueId": queue_id})
+        # The desktop Codex process consumes the native queue and writes the
+        # resulting turn to the shared history. Register the message locally
+        # before returning so the next history projection can reconcile the
+        # optimistic client message and keep the session active while waiting.
+        session_id = self._ipc_session_id_for(thread_id)
+        self._pending_messages.register(
+            external_session_id=thread_id,
+            client_message_id=client_message_id,
+            text=content,
+            attachments=attachments,
+        )
+        await self._notifications.mark_native_queue_accepted(
+            session_id=session_id,
+            thread_id=thread_id,
+            queue_id=queue_id,
+            client_message_id=client_message_id,
+        )
         logger.info("codex native queue accepted thread={} submission={}", thread_id, queue_id)
         return self._native_queue_result(thread_id, queue_id)
 

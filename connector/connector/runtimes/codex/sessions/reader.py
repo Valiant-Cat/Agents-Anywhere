@@ -44,9 +44,8 @@ from connector.runtimes.codex.sdk.runtime_client import (
 from connector.runtimes.codex.sessions.history_index import (
     NativeThreadActivity,
     read_history_index,
-    read_native_thread_activity,
     read_native_thread_history,
-    read_rollout_terminal_activity,
+    read_thread_activity,
     source_signature,
     valid_read_state,
 )
@@ -208,7 +207,7 @@ class CodexSessionReader:
         sync_marker = codex_sessions.thread_sync_marker(thread_ref)
         self._observed_threads[thread_id] = thread_ref
         source = await asyncer.asyncify(source_signature)(thread_ref)
-        native_activity = await asyncer.asyncify(read_native_thread_activity)(
+        native_activity = await asyncer.asyncify(read_thread_activity)(
             thread_ref
         )
         if source is not None:
@@ -313,6 +312,40 @@ class CodexSessionReader:
             snapshot, read_state, prefix = indexed
         else:
             snapshot = await self.get_session_snapshot(session_id, external_session_id)
+        # A desktop-owned turn can be visible in Codex's native history before
+        # its projected items are complete. Never acknowledge a partial
+        # snapshot as the new checkpoint unless the reader can prove it is
+        # append-only; the next scan must revisit the active turn and publish
+        # the assistant items when they become available.
+        cached_state = self._cached_session_state(session_id, external_session_id)
+        native_activity = await self._read_native_activity(external_session_id)
+        active_turn_id = (
+            native_activity.turn_id
+            if native_activity is not None
+            else (
+                cached_state.metadata.get("turn_id")
+                if cached_state is not None
+                and isinstance(cached_state.metadata.get("turn_id"), str)
+                else None
+            )
+        )
+        active_turn_is_incomplete = (
+            snapshot is not None
+            and (
+                (
+                    native_activity is not None
+                    and native_activity.status == "running"
+                )
+                or (
+                    cached_state is not None
+                    and cached_state.status in {"waiting", "running"}
+                )
+            )
+            and not _snapshot_contains_assistant_for_turn(
+                snapshot,
+                active_turn_id,
+            )
+        )
         if snapshot is None:
             items = ()
         else:
@@ -342,10 +375,17 @@ class CodexSessionReader:
         delta = items if not valid or replacement else tuple(item for item in items if old_items.get(item.id) != fingerprints[item.id])
         prepared_snapshot = replace(snapshot, items=delta, complete=bool(replacement)) if snapshot is not None and (delta or replacement) else None
         async def commit() -> None:
-            if external_session_id:
+            if external_session_id and not active_turn_is_incomplete:
                 await self.host.sync_state_write(checkpoint_key, {"version": TIMELINE_CHECKPOINT_VERSION, "sessionId": session_id, "items": fingerprints,
                     "order": [list(entry) for entry in order],
                     **({"readState": read_state} if read_state is not None else {})})
+            elif active_turn_is_incomplete:
+                logger.info(
+                    "codex timeline checkpoint deferred while active turn has no assistant item "
+                    "session_id={} external_session_id={}",
+                    session_id,
+                    external_session_id,
+                )
             if pending is not None:
                 sync_key, sync_state = pending
                 await self.host.sync_state_write(sync_key, sync_state)
@@ -514,10 +554,7 @@ class CodexSessionReader:
         thread = self._observed_threads.get(external_session_id)
         if thread is None:
             return None
-        activity = await asyncer.asyncify(read_native_thread_activity)(thread)
-        if activity is None:
-            activity = await asyncer.asyncify(read_rollout_terminal_activity)(thread)
-        return activity
+        return await asyncer.asyncify(read_thread_activity)(thread)
 
     async def _read_session_selections(
         self,
@@ -803,7 +840,12 @@ def reconcile_native_activity(
         # connector already owns a newer turn or its unanswered interaction.
         return cached
     if native_activity.status == "running":
-        if cached_status in {"waiting", "waiting_approval", "blocked"}:
+        cached_turn_id = cached.metadata.get("turn_id") if cached is not None else None
+        if (
+            cached_status in {"waiting", "waiting_approval", "blocked"}
+            and isinstance(cached_turn_id, str)
+            and cached_turn_id != native_activity.turn_id
+        ):
             return cached
         return SessionState(
             session_id=cached.session_id if cached is not None else session_id,
@@ -859,6 +901,18 @@ def reconcile_native_activity(
             "native_status": native_activity.native_status,
             "native_activity_evidence": native_activity.evidence,
         },
+    )
+
+
+def _snapshot_contains_assistant_for_turn(
+    snapshot: RuntimeTimelineSnapshot,
+    turn_id: str | None,
+) -> bool:
+    """Return whether an active native turn has produced an assistant item."""
+    return any(
+        item.role == "assistant"
+        and (turn_id is None or item.turn_id == turn_id)
+        for item in snapshot.items
     )
 
 

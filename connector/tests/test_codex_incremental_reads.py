@@ -16,6 +16,9 @@ from connector.runtimes.codex.runtime import CodexRuntime
 from connector.runtimes.codex.sdk.runtime_client import CodexThreadTurnsPage
 from connector.runtimes.codex.sessions import history_index as codex_history_index
 from connector.runtimes.codex.sessions.history_index import read_history_index
+from connector.runtimes.codex.sessions.reader import (
+    _snapshot_contains_assistant_for_turn,
+)
 from connector.server.runtime_host import ConnectorRuntimeHost
 from connector.server.sync_state import JsonSyncStateStore
 
@@ -400,4 +403,78 @@ def test_history_changing_between_pages_does_not_commit_checkpoint(tmp_path):
         assert await host.sync_state_read("codex/timeline-sync/thread_1") is None
         result = await prepare(runtime)
         assert len(result.snapshot.items) == 240
+    asyncio.run(run())
+
+
+def test_active_turn_without_assistant_output_does_not_look_complete(tmp_path):
+    async def run():
+        client = NativeHistory(tmp_path / "native", count=2)
+        client.turns[-1]["status"] = "inProgress"
+        client.turns[-1]["items"] = [
+            {
+                "id": "user_1",
+                "type": "userMessage",
+                "role": "user",
+                "text": "pending",
+            }
+        ]
+        client.persist()
+
+        runtime, host, _ = boot(tmp_path / "checkpoint.json", client)
+        await runtime.list_sessions()
+        prepared = await prepare(runtime)
+
+        assert prepared.snapshot is not None
+        assert not _snapshot_contains_assistant_for_turn(
+            prepared.snapshot,
+            "turn_1",
+        )
+        await prepared.commit()
+        assert await host.sync_state_read("codex/timeline-sync/thread_1") is None
+
+    asyncio.run(run())
+
+
+def test_active_turn_checkpoint_is_committed_after_assistant_output_arrives(tmp_path):
+    async def run():
+        client = NativeHistory(tmp_path / "native", count=2)
+        client.turns[-1]["status"] = "inProgress"
+        client.turns[-1]["items"] = [
+            {
+                "id": "user_1",
+                "type": "userMessage",
+                "role": "user",
+                "text": "pending",
+            }
+        ]
+        client.persist()
+
+        runtime, host, _ = boot(tmp_path / "checkpoint.json", client)
+        await runtime.list_sessions()
+        pending = await prepare(runtime)
+        await pending.commit()
+        assert await host.sync_state_read("codex/timeline-sync/thread_1") is None
+
+        client.turns[-1]["items"].append(
+            {
+                "id": "assistant_1",
+                "type": "agentMessage",
+                "role": "assistant",
+                "text": "done",
+            }
+        )
+        client.turns[-1]["status"] = "completed"
+        client.persist()
+
+        completed = await prepare(runtime)
+        assert completed.snapshot is not None
+        assert any(item.role == "assistant" for item in completed.snapshot.items)
+        await completed.commit()
+        checkpoint = await host.sync_state_read("codex/timeline-sync/thread_1")
+        assert checkpoint is not None
+        assistant_item = next(
+            item for item in completed.snapshot.items if item.role == "assistant"
+        )
+        assert assistant_item.id in checkpoint["items"]
+
     asyncio.run(run())
