@@ -33,8 +33,25 @@ runs:
         YARN_ENABLE_GLOBAL_CACHE: "false"
         YARN_CACHE_FOLDER: ${{ runner.temp }}/yarn-cache/${{ inputs.project }}
         YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
-        # Each frontend package is an independent Yarn project in this
-        # repository; do not let Yarn walk up into the repository root.
-        YARN_IGNORE_PATH: "1"
       # Always resolve/install, even on a cache hit: there is no committed lockfile.
-      run: corepack yarn install
+      run: |
+        set -euo pipefail
+        project_dir="$PWD"
+        parent_dir="$(dirname "$project_dir")"
+        root_package=""
+        while [[ "$parent_dir" != "/" && "$parent_dir" != "." ]]; do
+          if [[ -f "$parent_dir/package.json" ]]; then
+            root_package="$parent_dir/package.json"
+            break
+          fi
+          parent_dir="$(dirname "$parent_dir")"
+        done
+        if [[ -n "$root_package" ]]; then
+          backup="${root_package}.aa-yarn-backup.$$"
+          mv "$root_package" "$backup"
+          restore_root_package() {
+            mv "$backup" "$root_package"
+          }
+          trap restore_root_package EXIT
+        fi
+        corepack yarn install
