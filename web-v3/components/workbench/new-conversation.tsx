@@ -11,7 +11,6 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import {
-  BotIcon,
   ChevronDownIcon,
   FolderIcon,
   HomeIcon,
@@ -36,7 +35,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { AgentIcon } from "@/components/workbench/agent-icon"
 import { randomUuid } from "@/lib/crypto/webcrypto"
 import { DeviceFilePickerDialog } from "@/components/workbench/device-file-picker"
 import { DirectoryOptions, FolderPickerDialog } from "@/components/workbench/folder-picker"
@@ -57,6 +55,7 @@ import { getDesktopSingleDevice, resolveDesktopLocalDeviceId } from "@/lib/workb
 import { deviceInfoCache, useDevice, useDriveQuota, useTemporarySessionContext } from "@/lib/workbench/device-info"
 import { rememberStart, rememberStartSelection, useLocalPrefs } from "@/lib/workbench/local-prefs"
 import { applyDraftPick, changedPicks, usePreparedAgent, withPicks } from "@/lib/workbench/prepared-agent"
+import type { ConfigOption } from "@/lib/types/v3"
 import { isSharedDevice } from "@/lib/types/v3"
 import {
   agentLabel,
@@ -70,8 +69,6 @@ import {
 import { titleFromMessage } from "@/lib/workbench/title"
 import { discardContextHandoff, peekContextHandoff } from "@/lib/workbench/context-handoff"
 
-const CHIP =
-  "h-9 max-w-full min-w-0 gap-2 rounded-full border-border-strong bg-transparent px-3.5 text-sm font-normal"
 const EMPTY_PICKS: Record<string, SelectionValue> = {}
 
 function NewConversationInner() {
@@ -303,6 +300,11 @@ function NewConversationInner() {
     () => (prep.status === "ready" ? withPicks(prep.prepared.config, ownPicks) : []),
     [ownPicks, prep]
   )
+  const lastShownConfigRef = useRef<ConfigOption[]>([])
+  useEffect(() => {
+    if (shownConfig.length > 0) lastShownConfigRef.current = shownConfig
+  }, [shownConfig])
+  const visibleConfig = shownConfig.length > 0 ? shownConfig : lastShownConfigRef.current
 
   const drop = useDropZone((files) => drafts.add(files), Boolean(ready))
 
@@ -572,144 +574,12 @@ function NewConversationInner() {
       {...drop.handlers}
     >
       <DropOverlay show={drop.over} />
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 pt-[calc(5rem+env(safe-area-inset-top,0px))] pb-[max(4.25rem,env(safe-area-inset-bottom,0px))] sm:px-6">
-        <div className="space-y-1.5 text-center">
+      <div className="flex w-full flex-1 flex-col px-3 pt-[calc(5rem+env(safe-area-inset-top,0px))] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
+        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center space-y-1.5 text-center">
           <h1 className="font-heading text-2xl font-semibold tracking-tight">{t("newConv.title")}</h1>
           <p className="text-sm text-muted-foreground">
             {isDesktopSingleDevice ? t("newConv.subtitleSingleDevice") : t("newConv.subtitle")}
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {/* Device (hidden on Desktop when strictly one device exists — elevated to the top-left header) */}
-          {!isDesktopSingleDevice && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    className={CHIP}
-                    disabled={devices.length === 0}
-                    aria-busy={devicesLoading || undefined}
-                    aria-label={t("newConv.device")}
-                  />
-                }
-              >
-                {devicesLoading ? (
-                  <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                ) : device ? (
-                  <DeviceStatusIcon device={device} />
-                ) : (
-                  <LaptopIcon className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate">{device?.name ?? t("newConv.chooseDevice")}</span>
-                {device && <DeviceProblemIcon device={device} withTooltip={false} />}
-                <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" className="w-72">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>{t("newConv.device")}</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value={deviceId ?? ""} onValueChange={(v) => setPickedDevice(String(v))}>
-                    {devices.map((d) => (
-                      <DropdownMenuRadioItem key={d.id} value={d.id} disabled={d.presence !== "online"} closeOnClick>
-                        <DeviceStatusIcon device={d} />
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <span className="min-w-0 truncate">{d.name}</span>
-                          <DeviceProblemIcon device={d} withTooltip={false} />
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {d.presence === "online" ? t("devices.online") : t("devices.offline")}
-                        </span>
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {/* Agent */}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="outline"
-                  className={CHIP}
-                  disabled={devices.length === 0 || !runtimes.length}
-                  aria-busy={loadingAgents || undefined}
-                  aria-label={t("newConv.agent")}
-                />
-              }
-            >
-              {loadingAgents ? (
-                <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-              ) : agent ? (
-                <AgentIcon agent={agent} name={agentName} />
-              ) : (
-                <BotIcon className="size-4 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate">{agent ? agentName : t("newConv.chooseAgent")}</span>
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="center" className="w-64">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{t("newConv.agent")}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={agent ?? ""}
-                  onValueChange={(v) => setPickedAgent({ device: deviceId, agent: String(v) })}
-                >
-                  {runtimes.map((r) => (
-                    <DropdownMenuRadioItem key={r.id} value={r.id} closeOnClick>
-                      <AgentIcon agent={r.id} name={r.name} />
-                      {agentLabel(r.id, runtimes)}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Directory */}
-          <Popover open={dirMenuOpen} onOpenChange={setDirMenuOpen}>
-            <PopoverTrigger
-              render={<Button variant="outline" className={CHIP} disabled={noDevices || !online} aria-label={t("newConv.directory")} />}
-            >
-              {noDevices ? (
-                <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-              ) : cwd === null ? (
-                <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
-              ) : isHomeDirectory(cwd) ? (
-                <HomeIcon className="size-4 shrink-0 text-muted-foreground" />
-              ) : (
-                <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate" title={noDevices ? t("newConv.chooseDirectory") : (cwd ?? t("newConv.noProject"))}>
-                {noDevices ? t("newConv.chooseDirectory") : cwd === null ? t("newConv.noProject") : selectedProjectName}
-              </span>
-              {!noDevices && cwd && !isHomeDirectory(cwd) && (
-                <span className="hidden truncate font-mono text-xs text-muted-foreground sm:inline">{tildePath(cwd)}</span>
-              )}
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
-            </PopoverTrigger>
-            <PopoverContent
-              align="center"
-              sideOffset={8}
-              className="max-h-[min(23rem,calc(var(--available-height)-0.75rem))] w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-1.5"
-            >
-              <DirectoryOptions
-                value={cwd}
-                recent={recent}
-                onPick={(c) => {
-                  setPickedCwd({ device: deviceId, cwd: c })
-                  setDirMenuOpen(false)
-                }}
-                onBrowse={() => {
-                  setDirMenuOpen(false)
-                  setBrowseOpen(true)
-                }}
-              />
-            </PopoverContent>
-          </Popover>
         </div>
 
         {noDevices && (
@@ -756,54 +626,155 @@ function NewConversationInner() {
           </div>
         )}
 
-        <Composer
-          agent={agentName}
-          config={shownConfig}
-          configLoading={prep.status === "starting"}
-          onConfig={(id, value) => {
-            if (!agentKey) return
-            setDraftPicksState((prev) => {
-              const current = prev.key === agentKey ? prev.picks : EMPTY_PICKS
-              return {
-                key: agentKey,
-                picks: applyDraftPick(current, id, value, shownConfig),
-              }
-            })
-          }}
-          usageContext={{
-            tunnelManager,
-            device: tunnelDevice,
-            agentId: agent ?? "",
-            supported: Boolean((!device || !isSharedDevice(device)) && runtimes.find((r) => r.id === agent)?.usage),
-          }}
-          commands={startCommands}
-          disabled={!ready || starting}
-          autoFocus
-          placeholder={starting ? t("newConv.starting") : t("newConv.placeholder", { agent: agentName })}
-          drafts={drafts}
-          draftKey="new"
-          inject={inject}
-          onAttachDeviceFile={ready ? () => setDeviceFileOpen(true) : undefined}
-          mentionContext={{ deviceId, cwd }}
-          onSubmit={(text) => start(text)}
-        />
-      </div>
+        <div className="mx-auto w-full max-w-3xl">
+          <WorkbenchHint
+            prefs={prefs}
+            onUpdatePrefs={setPrefs}
+            desktopMode={desktopMode}
+            localDeviceId={localDeviceId}
+            signedIn={Boolean(activeAccount)}
+            conversationCount={Math.max(sessions.length, prefs.startedConversationsCount ?? 0)}
+            suppressed={Boolean(
+              notice ||
+                noDevices ||
+                starting ||
+                !online ||
+                (hasStatusScope && newConvCapsuleItems.length > 0)
+            )}
+          />
+          <Composer
+            agent={agentName}
+            agentId={agent}
+            runtimes={runtimes}
+            onAgentChange={(next) => setPickedAgent({ device: deviceId, agent: next })}
+            config={visibleConfig}
+            configLoading={prep.status === "starting" && visibleConfig.length === 0}
+            onConfig={(id, value) => {
+              if (!agentKey) return
+              setDraftPicksState((prev) => {
+                const current = prev.key === agentKey ? prev.picks : EMPTY_PICKS
+                return {
+                  key: agentKey,
+                  picks: applyDraftPick(current, id, value, shownConfig),
+                }
+              })
+            }}
+            usageContext={{
+              tunnelManager,
+              device: tunnelDevice,
+              agentId: agent ?? "",
+              supported: Boolean((!device || !isSharedDevice(device)) && runtimes.find((r) => r.id === agent)?.usage),
+            }}
+            above={
+              <div className="mb-1 flex min-w-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 pb-1">
+              {!isDesktopSingleDevice && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="h-7 min-w-0 gap-2 rounded-lg px-2 text-sm font-normal text-muted-foreground hover:text-foreground"
+                        disabled={devices.length === 0}
+                        aria-busy={devicesLoading || undefined}
+                        aria-label={t("newConv.device")}
+                      />
+                    }
+                  >
+                    {devicesLoading ? (
+                      <LoaderCircleIcon className="size-4 shrink-0 animate-spin" />
+                    ) : device ? (
+                      <DeviceStatusIcon device={device} />
+                    ) : (
+                      <LaptopIcon className="size-4 shrink-0" />
+                    )}
+                    <span className="truncate">{device?.name ?? t("newConv.chooseDevice")}</span>
+                    {device && <DeviceProblemIcon device={device} withTooltip={false} />}
+                    <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-72">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>{t("newConv.device")}</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={deviceId ?? ""} onValueChange={(v) => setPickedDevice(String(v))}>
+                        {devices.map((d) => (
+                          <DropdownMenuRadioItem key={d.id} value={d.id} disabled={d.presence !== "online"} closeOnClick>
+                            <DeviceStatusIcon device={d} />
+                            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <span className="min-w-0 truncate">{d.name}</span>
+                              <DeviceProblemIcon device={d} withTooltip={false} />
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {d.presence === "online" ? t("devices.online") : t("devices.offline")}
+                            </span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
 
-      <WorkbenchHint
-        prefs={prefs}
-        onUpdatePrefs={setPrefs}
-        desktopMode={desktopMode}
-        localDeviceId={localDeviceId}
-        signedIn={Boolean(activeAccount)}
-        conversationCount={Math.max(sessions.length, prefs.startedConversationsCount ?? 0)}
-        suppressed={Boolean(
-          notice ||
-            noDevices ||
-            starting ||
-            !online ||
-            (hasStatusScope && newConvCapsuleItems.length > 0)
-        )}
-      />
+              <Popover open={dirMenuOpen} onOpenChange={setDirMenuOpen}>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      className="h-7 min-w-0 max-w-full gap-2 rounded-lg px-2 text-sm font-normal text-muted-foreground hover:text-foreground"
+                      disabled={noDevices || !online}
+                      aria-label={t("newConv.directory")}
+                    />
+                  }
+                >
+                  {noDevices ? (
+                    <FolderIcon className="size-4 shrink-0" />
+                  ) : cwd === null ? (
+                    <MessageSquareDashedIcon className="size-4 shrink-0" />
+                  ) : isHomeDirectory(cwd) ? (
+                    <HomeIcon className="size-4 shrink-0" />
+                  ) : (
+                    <FolderIcon className="size-4 shrink-0" />
+                  )}
+                  <span className="truncate" title={noDevices ? t("newConv.chooseDirectory") : (cwd ?? t("newConv.noProject"))}>
+                    {noDevices ? t("newConv.chooseDirectory") : cwd === null ? t("newConv.noProject") : selectedProjectName}
+                  </span>
+                  {!noDevices && cwd && !isHomeDirectory(cwd) && (
+                    <span className="hidden max-w-48 truncate font-mono text-xs text-muted-foreground sm:inline">{tildePath(cwd)}</span>
+                  )}
+                  <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  sideOffset={8}
+                  className="max-h-[min(23rem,calc(var(--available-height)-0.75rem))] w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-1.5"
+                >
+                  <DirectoryOptions
+                    value={cwd}
+                    recent={recent}
+                    onPick={(c) => {
+                      setPickedCwd({ device: deviceId, cwd: c })
+                      setDirMenuOpen(false)
+                    }}
+                    onBrowse={() => {
+                      setDirMenuOpen(false)
+                      setBrowseOpen(true)
+                    }}
+                  />
+                </PopoverContent>
+              </Popover>
+              </div>
+            }
+            commands={startCommands}
+            disabled={!ready || starting}
+            autoFocus
+            placeholder={starting ? t("newConv.starting") : t("newConv.placeholder", { agent: agentName })}
+            drafts={drafts}
+            draftKey="new"
+            inject={inject}
+            onAttachDeviceFile={ready ? () => setDeviceFileOpen(true) : undefined}
+            mentionContext={{ deviceId, cwd }}
+            onSubmit={(text) => start(text)}
+          />
+        </div>
+      </div>
 
       <FolderPickerDialog
         open={browseOpen}

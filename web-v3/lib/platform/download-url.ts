@@ -1,12 +1,12 @@
 import type { Locale } from "@/lib/i18n"
 
-/** Canonical Desktop releases page (lists latest beta/stable releases and history; zero-dep so mobile embed stays tree-shakeable). */
-export const DESKTOP_DOWNLOAD_URL = "https://github.com/anywhere-labs/Agents-Anywhere/releases"
+/** Official download page, used by device registration and Orches help links. */
+export const DESKTOP_DOWNLOAD_URL = "https://www.agents-anywhere.com/aa/download"
 
-/** Official Agents Anywhere download center URLs by locale (auto-detects iOS / Android on mobile). */
+/** Official Agents Anywhere download page by locale (auto-detects iOS / Android on mobile). */
 export function officialDownloadPageUrl(locale: Locale): string {
   return locale === "zh-CN"
-    ? "https://www.agents-anywhere.com/aa/download"
+    ? DESKTOP_DOWNLOAD_URL
     : "https://www.agents-anywhere.com/aa/en/download"
 }
 

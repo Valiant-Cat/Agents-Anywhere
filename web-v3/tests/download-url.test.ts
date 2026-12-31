@@ -8,9 +8,8 @@ import {
 } from "@/lib/workbench/dsh-download"
 
 describe("Desktop download fallback URL (P2-8)", () => {
-  it("points generic Desktop fallback to the GitHub Releases listing instead of stale /releases/latest", () => {
-    expect(DESKTOP_DOWNLOAD_URL).toBe("https://github.com/anywhere-labs/Agents-Anywhere/releases")
-    expect(DESKTOP_DOWNLOAD_URL).not.toContain("/releases/latest")
+  it("points the Desktop download link at the official download page", () => {
+    expect(DESKTOP_DOWNLOAD_URL).toBe("https://www.agents-anywhere.com/aa/download")
   })
 
   it("keeps DSH official download URLs intact", () => {

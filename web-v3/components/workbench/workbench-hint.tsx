@@ -1,6 +1,6 @@
 "use client"
 
-// Quiet bottom-centered hint pill mounted on `/new`.
+// Quiet inline hint above the composer on `/new`.
 // - Rotates cleanly to the next eligible tip on every visit to `/new`.
 // - Provides a quiet "Got it" action to permanently dismiss just the current tip without interrupting the user.
 // - On the first click of the close (`×`) button, asks once whether to hide only this tip or disable tips on this device.
@@ -227,42 +227,46 @@ export function WorkbenchHint({
     <>
       <div
         data-slot="workbench-hint-container"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]"
+        className="mb-2 flex justify-center"
       >
         <div
           role="note"
           data-slot="workbench-hint"
           data-hint-id={hint.id}
-          className="aa-workbench-hint pointer-events-auto inline-flex min-h-[34px] max-w-full items-center gap-2 rounded-full bg-card/85 px-3.5 py-1.5 text-xs text-muted-foreground shadow-xs ring-1 ring-border/70 backdrop-blur-sm"
+          className="aa-workbench-hint flex min-h-[34px] max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-card px-3.5 py-1.5 text-xs text-muted-foreground ring-1 ring-border/70"
         >
-          <Icon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-          <span className="min-w-0 truncate">{text}</span>
-          <button
-            type="button"
-            onClick={handleAction}
-            className="shrink-0 rounded-sm font-medium text-foreground underline-offset-4 transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-          >
-            {t(hint.actionKey)}
-          </button>
-          <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border/80" />
-          <button
-            type="button"
-            data-hint-acknowledge=""
-            onClick={() => dismissSingle(false)}
-            className="shrink-0 rounded-full px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-          >
-            {t("hints.gotIt")}
-          </button>
-          <button
-            type="button"
-            data-hint-close=""
-            onClick={handleCloseClick}
-            aria-label={t("hints.closeAria")}
-            title={t("hints.closeAria")}
-            className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/75 transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-          >
-            <XIcon className="size-3" aria-hidden="true" />
-          </button>
+          <div className="flex min-w-0 flex-[1_1_auto] items-start gap-2">
+            <Icon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+            <span className="min-w-0 wrap-anywhere">{text}</span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAction}
+              className="shrink-0 rounded-sm font-medium text-foreground underline-offset-4 transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            >
+              {t(hint.actionKey)}
+            </button>
+            <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border/80" />
+            <button
+              type="button"
+              data-hint-acknowledge=""
+              onClick={() => dismissSingle(false)}
+              className="shrink-0 rounded-full px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            >
+              {t("hints.gotIt")}
+            </button>
+            <button
+              type="button"
+              data-hint-close=""
+              onClick={handleCloseClick}
+              aria-label={t("hints.closeAria")}
+              title={t("hints.closeAria")}
+              className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/75 transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            >
+              <XIcon className="size-3" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
 

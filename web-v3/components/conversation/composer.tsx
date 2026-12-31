@@ -34,6 +34,7 @@ import {
   type ChipLayoutResult,
   type ModelUsageContext,
 } from "@/components/conversation/config-pickers"
+import { RuntimePicker } from "@/components/workbench/runtime-picker"
 import {
   MentionEditor,
   type ActiveAtTrigger,
@@ -171,6 +172,9 @@ export const Composer = memo(function Composer({
   config,
   configLoading,
   onConfig,
+  agentId,
+  runtimes,
+  onAgentChange,
   usageContext,
   running = false,
   steer = "interrupt",
@@ -201,6 +205,9 @@ export const Composer = memo(function Composer({
   config?: ConfigOption[]
   configLoading?: boolean
   onConfig: (configId: string, value: SelectionValue) => void
+  agentId?: string | null
+  runtimes?: readonly { id: string; name: string }[]
+  onAgentChange?: (agent: string) => void
   /** Subscription usage context for displaying compact quota bars inside the model picker. */
   usageContext?: ModelUsageContext
   /** The agent is working: Enter follows `defaultRunningDelivery`, ⌘/Ctrl+Enter uses the alternate, empty button stops. */
@@ -908,16 +915,30 @@ export const Composer = memo(function Composer({
                   </DropdownMenu>
                 </div>
               )}
-              <ConfigPickers
-                place="model"
-                config={config}
-                agent={agent}
-                onChange={onConfig}
-                disabled={disabled || !canSetSelections}
-                loading={configLoading}
-                compact={chipLayout.compactModel}
-                usageContext={usageContext}
-              />
+              {runtimes && onAgentChange ? (
+                <RuntimePicker
+                  agent={agentId ?? null}
+                  agentName={agent}
+                  runtimes={runtimes}
+                  config={config ?? []}
+                  loading={Boolean(configLoading)}
+                  disabled={disabled || !canSetSelections}
+                  onAgentChange={onAgentChange}
+                  onConfig={onConfig}
+                  compact={chipLayout.compactModel}
+                />
+              ) : (
+                <ConfigPickers
+                  place="model"
+                  config={config}
+                  agent={agent}
+                  onChange={onConfig}
+                  disabled={disabled || !canSetSelections}
+                  loading={configLoading}
+                  compact={chipLayout.compactModel}
+                  usageContext={usageContext}
+                />
+              )}
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
               <ConfigPickers

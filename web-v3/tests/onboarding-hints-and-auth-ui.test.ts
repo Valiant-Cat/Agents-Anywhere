@@ -190,12 +190,14 @@ describe("Part 1 UI guardrails: /new zero-login-prompt, Device Agents auth badge
     expect(resolveDshDownloadUrl("linux")).toBe(DSH_WEBSITE_URL)
   })
 
-  it("keeps /new strictly free of agent login prompts and mounts bottom-centered WorkbenchHint", () => {
+  it("keeps /new free of agent login prompts and mounts the hint above the composer", () => {
     const newConvSrc = fs.readFileSync(path.join(ROOT, "components/workbench/new-conversation.tsx"), "utf8")
     expect(newConvSrc).not.toContain("AgentSignInDialog")
     expect(newConvSrc).not.toContain("signInText")
     expect(newConvSrc).toContain('prep.reason !== "agent_auth_required"')
-    expect(newConvSrc).toContain("<WorkbenchHint")
+    expect(newConvSrc).toMatch(/<WorkbenchHint\b[\s\S]*?\/>\s*<Composer\b/)
+    const hintSrc = fs.readFileSync(path.join(ROOT, "components/workbench/workbench-hint.tsx"), "utf8")
+    expect(hintSrc).toMatch(/data-slot="workbench-hint-container"\s+className="mb-2 flex justify-center"/)
   })
 
   it("surfaces compact auth status solely on Device Agents page and uses two-section AgentSignInDialog", () => {

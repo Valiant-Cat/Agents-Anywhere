@@ -720,17 +720,21 @@ function PickerUsageSection({
  * dark thumb pill sits inset 2px so the caps stay concentric, and a dot marks every level. It does not drag: hovering
  * previews the name of the nearest level, and a click selects it — the fill and thumb land on the nearest dot.
  */
-function EffortSlider({
+export function EffortSlider({
   option,
   label,
   onChange,
   hideHeader = false,
+  hideCurrentLabel = false,
+  hideEndLabel = false,
   onHoverIndexChange,
 }: {
   option: ConfigOption
   label: string
   onChange: (id: string, value: SelectionValue) => void
   hideHeader?: boolean
+  hideCurrentLabel?: boolean
+  hideEndLabel?: boolean
   onHoverIndexChange?: (index: number | null) => void
 }) {
   const levels = option.options
@@ -777,15 +781,17 @@ function EffortSlider({
       {!hideHeader && (
         <div className="relative flex h-6 items-center justify-between gap-2 text-xs">
           <span className="text-muted-foreground">{label}</span>
-          <span
-            className={cn(
-              "absolute left-1/2 -translate-x-1/2",
-              hover === null || shown === rawIndex ? "font-medium text-foreground" : "text-muted-foreground"
-            )}
-          >
-            {shownLabel}
-          </span>
-          <span className="max-w-24 truncate text-muted-foreground">{levels[last]?.name}</span>
+          {!hideCurrentLabel && (
+            <span
+              className={cn(
+                "absolute left-1/2 -translate-x-1/2",
+                hover === null || shown === rawIndex ? "font-medium text-foreground" : "text-muted-foreground"
+              )}
+            >
+              {shownLabel}
+            </span>
+          )}
+          {!hideEndLabel && <span className="max-w-24 truncate text-muted-foreground">{levels[last]?.name}</span>}
         </div>
       )}
       <div
